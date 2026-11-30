@@ -560,6 +560,9 @@ export function findExercise(data, id) {
   return (data.exercises ?? []).find((e) => e.id === id);
 }
 
+// Capitalizes the first letter of each word and leaves the rest as typed, so "DB" and "RDL" stay as they are.
+export const capitalizeWords = (text) => String(text ?? '').replace(/(^|[\s\-/(])([a-z])/g, (m, sep, ch) => sep + ch.toUpperCase());
+
 export function parseExerciseInput(raw) {
   const name = String(raw.name ?? '').trim();
   if (!name) return { error: 'Give the exercise a name.' };
