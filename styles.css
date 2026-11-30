@@ -773,3 +773,91 @@ main { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
 .status-chips .chip { justify-content: center; gap: 5px; padding: 6px 9px; font-size: 0.82rem; }
 .status-chips .count { margin-left: 0; }
 @media (max-width: 380px) { .status-chips .lvl.mini { display: none; } }
+
+/* ---------- V23: tabs at the top, safe-area fix, symbol-only search and sort, tappable bests ---------- */
+
+/* Top of the app: a solid bar that clears the Dynamic Island / notch / status bar, with nothing showing through it. */
+:root { --topbar-h: 64px; }
+.topbar {
+  background: var(--bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+}
+/* Solid cap behind the status bar, so scrolling content and overlays never show (or blur) through it. */
+body::before {
+  content: "";
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--bg);
+  z-index: 40;
+  pointer-events: none;
+}
+.menu { margin-top: calc(env(safe-area-inset-top, 0px) + 56px); }
+.lock { padding-top: calc(env(safe-area-inset-top, 0px) + 24px); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
+.whatsnew { max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 32px); }
+
+/* Bests / Running / Exercises now sit at the top, pinned just under the bar. */
+.tabs {
+  position: sticky;
+  top: calc(var(--topbar-h) - 1px);
+  left: auto; right: auto; bottom: auto;
+  transform: none;
+  width: auto;
+  z-index: 4;
+  margin: -16px -16px 14px;
+  padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--bg);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.tab { display: flex; align-items: center; justify-content: center; gap: 7px; max-width: none; padding: 9px 4px; font-size: 0.9rem; }
+.tab .tab-icon { font-size: 1.1rem; }
+.tab.active { box-shadow: inset 0 -2px 0 var(--accent); border-radius: 0; }
+main { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+.toast { bottom: calc(20px + env(safe-area-inset-bottom)); }
+
+/* Search and sort are one symbol each. */
+.finder { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; }
+.toolbar .finder { flex: 0 1 auto; }
+.toolbar .finder.open { flex: 1; }
+.finder-sym {
+  position: relative;
+  display: grid; place-items: center;
+  flex: none;
+  width: 42px; height: 42px;
+  padding: 0;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 1.1rem; line-height: 1;
+  cursor: pointer;
+}
+.finder-sym.on { color: var(--accent); border-color: var(--accent); }
+.finder-sym select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.finder-box { display: flex; align-items: center; flex: 1; min-width: 0; position: relative; }
+.finder-box input { flex: 1; min-width: 0; padding-right: 38px; }
+.finder-x { position: absolute; right: 4px; width: 34px; height: 34px; display: grid; place-items: center; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 1rem; }
+
+/* Tappable Personal Best and year Best on an activity's page */
+.tap-stat { cursor: pointer; border-radius: 12px; outline-offset: 2px; position: relative; }
+.tap-stat:active { background: var(--panel-2); }
+.tap-stat .label::after { content: " ✎"; opacity: 0.7; }
+.tap-hint { margin: -6px 0 10px; font-size: 0.78rem; }
+
+/* Exercise rows have no status icon, so they use three columns (name, top set, ＋), not the four Bests rows use. */
+.row-card.ex-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; padding-left: 16px; }
+.row-main strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-row .row-side { min-width: 0; }
+.ex-row .row-side .pill { font-size: 0.72rem; padding: 3px 8px; }
+.ex-row .row-main strong { white-space: normal; overflow: visible; line-height: 1.25; }
+
+/* overflow-x: hidden made the page its own scroll box, so the top bar and tabs could not stay pinned. clip blocks sideways scrolling without that. */
+html, body { overflow-x: clip; }
+.finder-box input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
