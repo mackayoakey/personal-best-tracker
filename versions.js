@@ -1,6 +1,16 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V25',
+    date: '2026-11-30',
+    title: 'Clear top edge and small touches',
+    changes: [
+      'The top of the app is no longer blurred. The app now sits below the status bar instead of behind it, which is where iOS 26 adds its blur. If you still see the blur, remove the app from your Home Screen and add it again.',
+      'New exercise names start each word with a capital letter (“flat db bench” becomes “Flat Db Bench”).',
+      'Delete All on the Ideas page asks in a small pop-up instead of a full page.',
+    ],
+  },
+  {
     number: 'V24',
     date: '2026-11-30',
     title: 'Faster logging',

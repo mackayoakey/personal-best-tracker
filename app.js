@@ -2162,6 +2162,7 @@ function fieldInner(f) {
     f.type === 'number' ? 'step="any" inputmode="decimal"' : '',
     f.placeholder ? `placeholder="${esc(f.placeholder)}"` : '',
     f.autocomplete ? `autocomplete="${f.autocomplete}"` : 'autocomplete="off"',
+    f.autocapitalize ? `autocapitalize="${f.autocapitalize}"` : '',
   ].join(' ');
   return `<label>${esc(f.label)}<input ${attrs} value="${esc(f.value ?? '')}">${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</label>`;
 }
@@ -2654,7 +2655,7 @@ function openExerciseDialog(id = null) {
   openDialog(
     existing ? 'Edit Exercise' : 'New Exercise',
     [
-      { name: 'name', label: 'Name', required: true, value: existing?.name ?? '', placeholder: 'Incline Smith Bench' },
+      { name: 'name', label: 'Name', required: true, value: existing?.name ?? '', placeholder: 'Incline Smith Bench', autocapitalize: 'words' },
       {
         name: 'category',
         type: 'combo',
@@ -2689,7 +2690,9 @@ function openExerciseDialog(id = null) {
     {
       submitLabel: existing ? 'Save Changes' : 'Add Exercise',
       onSubmit: (raw) => {
-        const { error, value } = core.parseExerciseInput({ ...raw, category: comboValue(raw, 'category') });
+        // New exercises start each word with a capital ("flat db bench" → "Flat Db Bench"). Edits keep the name as typed.
+        const name = existing ? raw.name : core.capitalizeWords(raw.name);
+        const { error, value } = core.parseExerciseInput({ ...raw, name, category: comboValue(raw, 'category') });
         if (error) return error;
         const addCategory = (d) => {
           const known = d.categories.find((c) => c.toLowerCase() === value.category.toLowerCase());
@@ -2949,13 +2952,38 @@ function deleteIdea(id) {
   });
 }
 
+// A small centered "are you sure" pop-up, for quick yes/no questions that don't need a full-page form.
+function confirmPop({ title, message = '', okLabel = 'OK', danger = false, onOk }) {
+  const pop = $('#confirm');
+  pop.innerHTML = `<div class="confirm-box">
+    <h2>${esc(title)}</h2>
+    ${message ? `<p class="sub">${esc(message)}</p>` : ''}
+    <div class="confirm-actions">
+      <button type="button" class="btn" data-confirm-no>Cancel</button>
+      <button type="button" class="btn ${danger ? 'danger-solid' : 'primary'}" data-confirm-yes>${esc(okLabel)}</button>
+    </div>
+  </div>`;
+  const close = () => pop.close();
+  pop.onclick = (e) => {
+    if (e.target === pop || e.target.closest('[data-confirm-no]')) close();
+    else if (e.target.closest('[data-confirm-yes]')) {
+      close();
+      onOk();
+    }
+  };
+  if (!pop.open) pop.showModal();
+  pop.querySelector('[data-confirm-no]').focus();
+}
+
 function confirmDeleteAllIdeas() {
   const count = state.data.ideas.length;
   if (!count) return;
-  openDialog('Delete All Ideas?', [], {
+  confirmPop({
+    title: 'Delete All Ideas?',
     message: `This removes all ${count} idea${count === 1 ? '' : 's'}. You can undo right after.`,
-    submitLabel: 'Delete All',
-    onSubmit: () => {
+    okLabel: 'Delete All',
+    danger: true,
+    onOk: () => {
       const removed = [...state.data.ideas];
       commit((d) => {
         d.ideas = [];
@@ -2967,7 +2995,6 @@ function confirmDeleteAllIdeas() {
             d.ideas.push(...removed);
           }),
       });
-      return null;
     },
   });
 }

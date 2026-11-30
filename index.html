@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#14161a">
+  <!-- "black" keeps the app below the status bar. With black-translucent, iOS 26 blurs the top of the app under the status bar and Dynamic Island. -->
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="Bests">
   <title>Personal Bests</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -57,6 +58,7 @@
   </dialog>
 
   <dialog id="dlg"></dialog>
+  <dialog id="confirm" class="confirm-pop" aria-label="Confirm"></dialog>
   <dialog id="weekly" class="whatsnew" aria-label="Weekly summary"></dialog>
   <dialog id="whatsnew" class="whatsnew" aria-label="App updated"></dialog>
   <div id="lock" class="lock" hidden></div>
