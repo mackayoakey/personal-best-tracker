@@ -1,6 +1,18 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V23',
+    date: '2026-11-30',
+    title: 'Tabs at the top, cleaner top edge, tap to change a best',
+    changes: [
+      'Bests, Running and Exercises moved from the bottom to the top, just under the title bar.',
+      'The top of the app is now solid, so nothing shows or blurs through behind the Dynamic Island and status bar. The menu and lock screen also start below it.',
+      'Search is now a single 🔍 symbol that opens the search box, and sorting (including My Order) is a single ⇅ symbol.',
+      'On an activity, tap Personal Best or the year Best to change it, or to add one you set earlier. Tapping the year Best with nothing in it lets you enter a past result and its date.',
+      'The Ideas page now says just “3 ideas” instead of “3 ideas, newest first”.',
+    ],
+  },
+  {
     number: 'V22',
     date: '2026-11-29',
     title: 'Clearer Bests page and simpler navigation',

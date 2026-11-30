@@ -46,6 +46,8 @@ const state = {
   bSort: 'manual',
   eQ: '',
   eSort: 'manual',
+  bSearch: false, // search box open on Bests
+  eSearch: false, // search box open on Exercises
   showArchived: false,
   bStatus: 'all', // Bests filter: all, done, progress, idle
   runMetric: 'pace', // Running chart: pace, efficiency, hr, distance
@@ -409,14 +411,21 @@ function finderList(scope, items) {
   return out;
 }
 
+// Search and sort are each a single symbol. 🔍 opens the search box; ⇅ is the sort menu (the real <select> sits invisibly on top of it).
 function finderHTML(scope, total) {
   if (total < 5) return '';
   const q = scope === 'b' ? state.bQ : state.eQ;
   const sort = scope === 'b' ? state.bSort : state.eSort;
+  const open = (scope === 'b' ? state.bSearch : state.eSearch) || q.trim() !== '';
   const opts = [['manual', 'My Order'], ['recent', 'Most Recent'], ['name', 'A–Z'], ...(scope === 'b' ? [['goal', 'Closest To Goal']] : [])];
-  return `<div class="finder">
-    <input type="search" data-finder="${scope}" placeholder="Search" value="${esc(q)}" autocomplete="off" aria-label="Search">
-    <select data-sort="${scope}" aria-label="Sort">${opts.map(([v, l]) => `<option value="${v}"${sort === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+  const search = open
+    ? `<div class="finder-box"><input type="search" data-finder="${scope}" placeholder="Search" value="${esc(q)}" autocomplete="off" aria-label="Search"><button type="button" class="finder-x" data-action="close-search" data-scope="${scope}" aria-label="Close search">✕</button></div>`
+    : `<button type="button" class="finder-sym" data-action="open-search" data-scope="${scope}" aria-label="Search">🔍</button>`;
+  return `<div class="finder${open ? ' open' : ''}">
+    ${search}
+    <label class="finder-sym sort${sort !== 'manual' ? ' on' : ''}"><span aria-hidden="true">⇅</span>
+      <select data-sort="${scope}" aria-label="Sort">${opts.map(([v, l]) => `<option value="${v}"${sort === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+    </label>
   </div>`;
 }
 
@@ -446,8 +455,8 @@ function dashboardView() {
   const archived = all.filter((a) => a.archived);
   const list = active;
   if (!all.length) {
-    return `${notice}
-      ${tabsView('bests')}
+    return `${tabsView('bests')}
+      ${notice}
       <section class="welcome">
         <div class="welcome-flame" aria-hidden="true">🔥</div>
         <h1>Let’s Track Your Bests</h1>
@@ -470,8 +479,8 @@ function dashboardView() {
     .map(([k, l]) => `<button type="button" class="chip${filter === k ? ' active' : ''}" data-action="b-status" data-value="${k}">${k === 'all' ? '' : `<span class="lvl ${k} mini" aria-hidden="true">${LEVEL_ICON[k]}</span>`}${l}<span class="count">${counts[k]}</span></button>`)
     .join('');
   const hint = list.length > 1 && canReorder('b') && filter === 'all' ? '<p class="hint">Tip: press and hold a tile, then drag to reorder.</p>' : '';
-  return `${notice}
-    ${tabsView('bests')}
+  return `${tabsView('bests')}
+    ${notice}
     <section class="hero">
       <h1>${greeting()} 👋</h1>
       <p class="sub">Your ${sum.year} so far</p>
@@ -506,14 +515,16 @@ function goalButtonLabel(a) {
 }
 
 // Personal Best, this year's Best, and this year's Goal side by side.
-function recordStats(a, left, withDates = true) {
+function recordStats(a, left, withDates = true, editable = false) {
   const year = core.currentYear();
   const pb = core.personalBest(a);
   const yb = core.yearBest(a, year);
   const target = a.trackOnly ? 'None' : a.target == null ? '—' : fmtValueHTML(a.target, a.unit);
+  // On an activity's page, the Personal Best and year Best tiles can be tapped to change them (including a past result).
+  const tapAttr = (action) => (editable ? ` class="tap-stat" data-action="${action}" data-id="${a.id}" role="button" tabindex="0"` : '');
   const cols = [
-    `<div><span class="label">Personal Best</span><span class="value">${pb ? fmtValueHTML(pb.value, a.unit) : '—'}</span><span class="sub">${pb ? fmtDate(pb.date) : 'No attempts yet'}</span></div>`,
-    `<div><span class="label">${year} Best</span><span class="value">${yb ? fmtValueHTML(yb.value, a.unit) : '—'}</span><span class="sub">${yb ? fmtDate(yb.date) : `Nothing in ${year} yet`}</span></div>`,
+    `<div${tapAttr('edit-pb-tile')}><span class="label">Personal Best</span><span class="value">${pb ? fmtValueHTML(pb.value, a.unit) : '—'}</span><span class="sub">${pb ? fmtDate(pb.date) : editable ? 'Tap to add' : 'No attempts yet'}</span></div>`,
+    `<div${tapAttr('edit-year-best')}><span class="label">${year} Best</span><span class="value">${yb ? fmtValueHTML(yb.value, a.unit) : '—'}</span><span class="sub">${yb ? fmtDate(yb.date) : editable ? 'Tap to add' : `Nothing in ${year} yet`}</span></div>`,
     `<div><span class="label">${year} Goal</span><span class="value">${target}</span>${left !== null && withDates ? `<span class="sub">${daysText(left)}</span>` : ''}</div>`,
   ];
   return { html: cols.join(''), three: true };
@@ -718,7 +729,8 @@ function detailView(a) {
       </div>
     </header>
 
-    <section class="stats big${recordStats(a, left).three ? ' three' : ''}">${recordStats(a, left).html.replace(/<span class="sub">(\d+ days? to go|Goal date is today|\d+ days? past goal date)<\/span>/, `<span class="sub">$1 · ${a.goalDate ? fmtDate(a.goalDate) : ''}</span>`)}</section>
+    <section class="stats big${recordStats(a, left).three ? ' three' : ''}">${recordStats(a, left, true, true).html.replace(/<span class="sub">(\d+ days? to go|Goal date is today|\d+ days? past goal date)<\/span>/, `<span class="sub">$1 · ${a.goalDate ? fmtDate(a.goalDate) : ''}</span>`)}</section>
+    <p class="sub tap-hint">Tap Personal Best or ${year} Best to change it, or to add one you set earlier.</p>
     ${oldBestLine(a)}
     ${directionNotice(a)}
     ${prog ? progressView(prog, a) : ''}
@@ -864,7 +876,7 @@ function exerciseRow(e) {
   const last = core.lastSession(e);
   const tr = core.exerciseTrend(e);
   return `
-    <article class="row-card" data-action="open-exercise" data-id="${e.id}"${reorderAttr('e')}>
+    <article class="row-card ex-row" data-action="open-exercise" data-id="${e.id}"${reorderAttr('e')}>
       <div class="row-main">
         <strong>${esc(e.name)}</strong>
         <span class="sub">${[e.category, last ? fmtDateShort(last.date) : 'No sessions'].filter(Boolean).map(esc).join(' · ')}</span>
@@ -1083,7 +1095,7 @@ function ideasView() {
     </form>`;
   const tools = count
     ? `<div class="idea-tools">
-         <span class="sub">${count} idea${count === 1 ? '' : 's'}, newest first</span>
+         <span class="sub">${count} idea${count === 1 ? '' : 's'}</span>
          <span class="grow"></span>
          <button class="btn" data-action="copy-ideas">Copy All</button>
          <button class="btn danger" data-action="delete-all-ideas">Delete All</button>
@@ -2571,12 +2583,12 @@ function openGoalDialog(id) {
   });
 }
 
-function openAttemptDialog(activityId, attemptId = null) {
+function openAttemptDialog(activityId, attemptId = null, { past = false } = {}) {
   const a = core.findActivity(state.data, activityId);
   if (!a) return;
   const t = attemptId ? core.findAttempt(a, attemptId) : null;
   openDialog(
-    t ? 'Edit Attempt' : `Log Attempt · ${a.name}`,
+    t ? 'Edit Attempt' : past ? `Add ${core.currentYear()} Best · ${a.name}` : `Log Attempt · ${a.name}`,
     [
       {
         name: 'result',
@@ -2591,7 +2603,8 @@ function openAttemptDialog(activityId, attemptId = null) {
       { type: 'tags', value: t?.tags ?? [] },
     ],
     {
-      submitLabel: t ? 'Save' : 'Log Attempt',
+      message: past ? `Already did this earlier in ${core.currentYear()}? Enter the result and the date you did it. It counts toward your ${core.currentYear()} Best.` : undefined,
+      submitLabel: t ? 'Save' : past ? 'Save' : 'Log Attempt',
       secondary: t ? { label: 'Delete', onClick: () => deleteAttempt(activityId, attemptId) } : null,
       onSubmit: (raw, form) => {
         const { error, value } = core.parseAttemptInput({ ...raw, tags: readTags(form) }, a.unit);
@@ -3234,6 +3247,28 @@ function onViewClick(e) {
       state.bStatus = el.dataset.value;
       render();
       break;
+    case 'open-search':
+      if (el.dataset.scope === 'b') state.bSearch = true;
+      else state.eSearch = true;
+      render();
+      view.querySelector(`[data-finder="${el.dataset.scope}"]`)?.focus();
+      break;
+    case 'close-search':
+      if (el.dataset.scope === 'b') Object.assign(state, { bSearch: false, bQ: '' });
+      else Object.assign(state, { eSearch: false, eQ: '' });
+      render();
+      break;
+    case 'edit-pb-tile':
+      openOldBestDialog(id);
+      break;
+    case 'edit-year-best': {
+      const act = core.findActivity(state.data, id);
+      const yb = act ? core.yearBest(act, core.currentYear()) : null;
+      if (yb?.source === 'attempt') openAttemptDialog(id, yb.attemptId);
+      else if (yb?.source === 'start') openOldBestDialog(id);
+      else openAttemptDialog(id, null, { past: true });
+      break;
+    }
     case 'strava-settings':
       openStravaSettings();
       break;
@@ -3507,6 +3542,15 @@ statusEl.addEventListener('click', () => {
     if (isConfigured()) pull();
   }
 });
+
+// Keep the sticky tabs pinned right under the top bar, whatever its height (it grows with the device's safe area).
+{
+  const bar = document.querySelector('.topbar');
+  const setBarHeight = () => document.documentElement.style.setProperty('--topbar-h', `${Math.round(bar.getBoundingClientRect().height)}px`);
+  setBarHeight();
+  if (window.ResizeObserver) new ResizeObserver(setBarHeight).observe(bar, { box: 'border-box' });
+  else window.addEventListener('resize', setBarHeight);
+}
 
 $('#menu-btn').addEventListener('click', () => {
   const until = unlockedUntil();
