@@ -2174,7 +2174,7 @@ function comboValue(raw, name) {
   return raw[name] === '__custom__' ? String(raw[`${name}__custom`] ?? '').trim() : String(raw[name] ?? '').trim();
 }
 
-function openDialog(title, fields, { submitLabel = 'Save', onSubmit, secondary, message } = {}) {
+function openDialog(title, fields, { submitLabel = 'Save', onSubmit, secondary, message, draft } = {}) {
   const form = document.createElement('form');
   form.className = 'dlg-form';
   form.innerHTML = `
@@ -2356,9 +2356,90 @@ function openDialog(title, fields, { submitLabel = 'Save', onSubmit, secondary, 
   if (dlg.open) dlg.close();
   dlg.showModal();
   form.querySelector('input:not([type=checkbox]), select, textarea:not([readonly])')?.focus();
+  // Logging forms keep a draft on the device as you type, so an app update or iOS closing the app between sets
+  // doesn't lose what you entered. Closing the form (saved or discarded) clears it.
+  if (draft) {
+    const save = () => writeJSON(DRAFT_KEY, { ...draft, at: Date.now(), values: readDraft(form) });
+    form.addEventListener('input', save);
+    form.addEventListener('change', save);
+    form.addEventListener('click', (e) => {
+      if (e.target.closest('[data-add-set], [data-remove-set], [data-date-change]')) setTimeout(save, 0);
+    });
+  }
+}
+
+const DRAFT_KEY = 'pbt.draft';
+const DRAFT_MAX_AGE = 12 * 3600 * 1000;
+
+function readDraft(form) {
+  const val = (sel) => form.querySelector(sel)?.value ?? '';
+  const dateEl = form.querySelector('input[name=date]');
+  return {
+    result: val('[name=result]'),
+    notes: val('[name=notes]'),
+    tags: [...form.querySelectorAll('input[name=tag]:checked')].map((i) => i.value),
+    tagNew: val('[name=tag_new]'),
+    date: dateEl?.value ?? '',
+    dateAuto: Boolean(dateEl?.hasAttribute('data-auto-today')),
+    sets: [...form.querySelectorAll('[data-sets-list] .set-row')].map((r) => [r.querySelector('[name=weight]').value, r.querySelector('[name=reps]').value]),
+    alsoBest: form.querySelector('[name=alsoBest]')?.checked ?? null,
+  };
+}
+
+// Reopens a log that was in progress when the app reloaded, with everything you had typed.
+function restoreDraft() {
+  const d = readJSON(DRAFT_KEY, null);
+  if (!d) return false;
+  if (!(Date.now() - d.at < DRAFT_MAX_AGE)) {
+    clearDraft();
+    return false;
+  }
+  if (d.kind === 'session' && core.findExercise(state.data, d.exerciseId)) openSessionDialog(d.exerciseId, d.sessionId ?? null);
+  else if (d.kind === 'attempt' && core.findActivity(state.data, d.activityId)) openAttemptDialog(d.activityId, d.attemptId ?? null, { past: Boolean(d.past) });
+  else {
+    clearDraft();
+    return false;
+  }
+  const form = dlg.querySelector('form');
+  const v = d.values ?? {};
+  const setVal = (sel, value) => {
+    const el = form.querySelector(sel);
+    if (el && value != null) el.value = value;
+  };
+  setVal('[name=result]', v.result);
+  setVal('[name=notes]', v.notes);
+  setVal('[name=tag_new]', v.tagNew);
+  form.querySelectorAll('input[name=tag]').forEach((i) => (i.checked = (v.tags ?? []).includes(i.value)));
+  if (v.alsoBest != null && form.querySelector('[name=alsoBest]')) form.querySelector('[name=alsoBest]').checked = v.alsoBest;
+  if (v.dateAuto === false && v.date) {
+    form.querySelector('[data-date-change]')?.click();
+    setVal('input[name=date]', v.date);
+  }
+  if (Array.isArray(v.sets) && form.querySelector('[data-sets-list]')) {
+    const list = form.querySelector('[data-sets-list]');
+    while (list.querySelectorAll('.set-row').length < v.sets.length) form.querySelector('[data-add-set]').click();
+    while (list.querySelectorAll('.set-row').length > Math.max(1, v.sets.length)) list.lastElementChild.remove();
+    list.querySelectorAll('.set-row').forEach((row, i) => {
+      row.querySelector('[name=weight]').value = v.sets[i]?.[0] ?? '';
+      row.querySelector('[name=reps]').value = v.sets[i]?.[1] ?? '';
+    });
+    list.querySelector('[name=weight]')?.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  document.activeElement?.blur?.();
+  toast('Picked up where you left off.');
+  return true;
+}
+
+function clearDraft() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 function closeDialog() {
+  clearDraft();
   dlg._attempt = null;
   if (dlg.open) dlg.close();
   dlg.replaceChildren();
@@ -2629,6 +2710,7 @@ function openAttemptDialog(activityId, attemptId = null, { past = false } = {}) 
       { type: 'tags', value: t?.tags ?? [] },
     ],
     {
+      draft: { kind: 'attempt', activityId, attemptId, past },
       message: past ? `Already did this earlier in ${core.currentYear()}? Enter the result and the date you did it. It counts toward your ${core.currentYear()} Best.` : undefined,
       submitLabel: t ? 'Save' : past ? 'Save' : 'Log Attempt',
       secondary: t ? { label: 'Delete', onClick: () => deleteAttempt(activityId, attemptId) } : null,
@@ -2795,6 +2877,7 @@ function openSessionDialog(exerciseId, sessionId = null) {
       ...(canLink ? [{ name: 'alsoBest', type: 'checkbox', label: `Also log my heaviest set as an attempt for ${linked.name}`, value: true }] : []),
     ],
     {
+      draft: { kind: 'session', exerciseId, sessionId },
       message: !existing && basis ? 'Started from your last session. Change what is different today.' : '',
       submitLabel: existing ? 'Save' : 'Log Session',
       secondary: existing ? { label: 'Delete', onClick: () => deleteSession(exerciseId, sessionId) } : null,
@@ -3708,7 +3791,7 @@ if ('serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   // A new version took over while the app was open: save, then reload so it runs the new code.
-  // It waits while a form is open or you are typing, then reloads the moment that is done or the app goes to the background.
+  // It waits while a form is open, has anything typed in it, or has a saved draft, then reloads once that is done.
   let updateWaiting = false;
   const busy = () =>
     Boolean(document.querySelector('dialog[open]')) ||
@@ -3719,8 +3802,10 @@ if ('serviceWorker' in navigator) {
     reloading = true;
     Promise.resolve(flush()).finally(() => location.reload());
   };
+  // Never reload while something is being entered, even when the app is in the background (between sets the
+  // phone locks, and reloading then would throw the form away). It updates once the form is closed.
   const tryUpdate = () => {
-    if (updateWaiting && (document.hidden || !busy())) reloadNow();
+    if (updateWaiting && !busy() && !readJSON(DRAFT_KEY, null)) reloadNow();
   };
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || reloading) return;
@@ -3748,7 +3833,8 @@ async function start() {
   if (!handleQuickRoute()) render();
   setStatus(isConfigured() ? 'syncing' : 'local');
   const pulled = pull();
-  checkWhatsNew();
+  // A log in progress comes back first. The "app updated" pop-up waits until next time so it doesn't cover it.
+  if (!restoreDraft()) checkWhatsNew();
   Promise.resolve(pulled).catch(() => {}).finally(checkWeekly);
   // Back from Strava's approval page?
   strava
