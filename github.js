@@ -87,3 +87,44 @@ function b64decode(b64) {
   const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
   return new TextDecoder().decode(bytes);
 }
+
+// ---------- other files in the data repository (used for Strava) ----------
+
+const pathUrl = (cfg, path) => `${repoUrl(cfg)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+// Lists a folder: [{ name, path, sha, size }]. A missing folder is an empty list.
+export async function listDir(cfg, dir) {
+  const res = await fetch(`${pathUrl(cfg, dir)}?ref=${encodeURIComponent(cfg.branch)}`, { headers: headers(cfg), cache: 'no-store' });
+  if (res.status === 404) return [];
+  if (!res.ok) await fail(res);
+  const json = await res.json();
+  return Array.isArray(json) ? json.map(({ name, path, sha, size }) => ({ name, path, sha, size })) : [];
+}
+
+// Reads a JSON file of any size (the raw form allows files up to 100 MB). Missing is null.
+export async function getJSON(cfg, path) {
+  const res = await fetch(`${pathUrl(cfg, path)}?ref=${encodeURIComponent(cfg.branch)}`, {
+    headers: headers(cfg, { Accept: 'application/vnd.github.raw+json' }),
+    cache: 'no-store',
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) await fail(res);
+  const text = await res.text();
+  return text.trim() ? JSON.parse(text) : null;
+}
+
+// Creates or replaces a small JSON file.
+export async function putJSON(cfg, path, data, message) {
+  const meta = await fetch(`${pathUrl(cfg, path)}?ref=${encodeURIComponent(cfg.branch)}`, { headers: headers(cfg), cache: 'no-store' });
+  let sha = null;
+  if (meta.ok) sha = (await meta.json()).sha;
+  else if (meta.status !== 404) await fail(meta);
+  const body = { message, content: b64encode(JSON.stringify(data, null, 2)), branch: cfg.branch };
+  if (sha) body.sha = sha;
+  const res = await fetch(pathUrl(cfg, path), {
+    method: 'PUT',
+    headers: headers(cfg, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) await fail(res);
+}

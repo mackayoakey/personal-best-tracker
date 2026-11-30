@@ -1077,5 +1077,8 @@ export function normalizeData(raw, today = todayISO()) {
     if (!tags.includes(t)) tags.push(t);
   }
 
-  return { version: SCHEMA_VERSION, activities, ideas, exercises, categories, customUnits, tags };
+  // Strava settings (which Bests each Strava distance counts toward). Runs themselves live in the strava/ folder.
+  const strava = raw.strava && typeof raw.strava === 'object' ? raw.strava : undefined;
+
+  return { version: SCHEMA_VERSION, activities, ideas, exercises, categories, customUnits, tags, ...(strava ? { strava } : {}) };
 }
