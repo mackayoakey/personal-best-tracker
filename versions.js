@@ -1,6 +1,16 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V26',
+    date: '2026-11-30',
+    title: 'Weight tip for two-stack cable machines',
+    changes: [
+      'Cable or corded flys (like Corded Pec Fly) show each stack’s weight: 30 lb shows “Each stack: 15 lb”.',
+      'Each exercise has a Weight Tip When Logging setting (Edit Exercise): plates, each dumbbell, each stack, or no tip. Automatic picks from the name.',
+      'Other cable and machine exercises no longer show plate math.',
+    ],
+  },
+  {
     number: 'V25',
     date: '2026-11-30',
     title: 'Clear top edge and small touches',
