@@ -1,6 +1,15 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V27',
+    date: '2026-11-30',
+    title: 'Updates never interrupt a log',
+    changes: [
+      'An update no longer reloads the app while you are logging, even if your phone locks or you switch apps between sets. It waits until you save or close the form.',
+      'A session or attempt you are in the middle of is kept on your phone as you type. If the app closes for any reason, it reopens the form with everything you entered.',
+    ],
+  },
+  {
     number: 'V26',
     date: '2026-11-30',
     title: 'Weight tip for two-stack cable machines',
