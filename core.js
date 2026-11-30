@@ -574,8 +574,20 @@ export function parseExerciseInput(raw) {
       notes: String(raw.notes ?? '').trim(),
       linkedActivityId: String(raw.linkedActivityId ?? '') || null,
       assisted: Boolean(raw.assisted),
+      weightTip: ['plates', 'dumbbell', 'stack', 'none'].includes(raw.weightTip) ? raw.weightTip : '',
     },
   };
+}
+
+// How the weight tip under a session's sets reads: plates per side, each dumbbell (÷ 2), each stack (÷ 2, for
+// two-stack cable machines like a corded pec fly), or nothing. '' on the exercise means "work it out from the name".
+export function weightTipKind(exercise) {
+  if (exercise.weightTip) return exercise.weightTip;
+  const name = String(exercise.name ?? '');
+  if (isDumbbell(name)) return 'dumbbell';
+  if (/\b(cable|corded)\b/i.test(name) && /\b(fly|flye|flyes|flies|crossover|cross-over)\b/i.test(name)) return 'stack';
+  if (/\b(cable|corded|machine)\b/i.test(name)) return 'none';
+  return 'plates';
 }
 
 export function createExercise(data, input) {

@@ -2078,6 +2078,8 @@ function fieldHTML(f) {
   return f.when ? `<div class="when" data-when="${f.when}">${html}</div>` : html;
 }
 
+const TIP_WORD = { plates: 'the plates', dumbbell: 'each dumbbell', stack: 'each stack' };
+
 function setRowHTML(n, set = {}) {
   return `<div class="set-row">
     <span class="set-n">${n}</span>
@@ -2128,7 +2130,7 @@ function fieldInner(f) {
     return `<div class="sets" data-sets>
       <div class="sets-head"><span>Set</span><span>${f.assisted ? 'Assist' : 'Weight'} (${esc(f.unit)})</span><span>Reps</span><span></span></div>
       <div data-sets-list style="display:grid;gap:8px">${rows}</div>
-      ${f.assisted ? '' : `<div class="plate-bar" data-plate-bar data-unit="${esc(f.unit)}"${f.dumbbell ? ' data-dumbbell' : ''}><div class="plate-text" data-plate-text>${f.dumbbell ? 'Tap a weight to see each dumbbell.' : 'Tap a weight to see the plates.'}</div></div>`}
+      ${f.assisted || f.tip === 'none' ? '' : `<div class="plate-bar" data-plate-bar data-unit="${esc(f.unit)}"data-tip="${f.tip}"><div class="plate-text" data-plate-text>${TIP_WORD[f.tip] ? `Tap a weight to see ${TIP_WORD[f.tip]}.` : ''}</div></div>`}
       <button type="button" class="btn small" data-add-set>＋ Add Set</button>
       <small>${f.assisted ? 'Leave a set empty to use the set above it. Enter 0 or clear set 1 for no assistance.' : 'An empty weight or reps box uses the set above it, so changing set 2 carries on to set 3. Leave all weights empty for bodyweight.'}</small>
     </div>`;
@@ -2224,18 +2226,18 @@ function openDialog(title, fields, { submitLabel = 'Save', onSubmit, secondary, 
       const w = Number(current?.value || current?.placeholder);
       const unit = plateBar.dataset.unit;
       const text = plateBar.querySelector('[data-plate-text]');
-      const db = plateBar.hasAttribute('data-dumbbell');
+      const tip = plateBar.dataset.tip;
       if (!current) {
-        text.textContent = db ? 'Tap a weight to see each dumbbell.' : 'Tap a weight to see the plates.';
+        text.textContent = `Tap a weight to see ${TIP_WORD[tip]}.`;
         return;
       }
       if (!(w > 0)) {
-        text.textContent = db ? 'Enter a weight to see each dumbbell.' : 'Enter a weight to see the plates.';
+        text.textContent = `Enter a weight to see ${TIP_WORD[tip]}.`;
         return;
       }
-      // Dumbbells: the logged weight is both hands together, so each dumbbell is half.
-      if (db) {
-        text.textContent = `Each dumbbell: ${fmtNum(Math.round((w / 2) * 100) / 100)} ${unit} (${fmtNum(w)} ÷ 2)`;
+      // Dumbbells and two-stack cable machines: the logged weight is both sides together, so each side is half.
+      if (tip === 'dumbbell' || tip === 'stack') {
+        text.textContent = `${tip === 'stack' ? 'Each stack' : 'Each dumbbell'}: ${fmtNum(Math.round((w / 2) * 100) / 100)} ${unit} (${fmtNum(w)} ÷ 2)`;
         return;
       }
       const r = core.platesPerSide(w, unit);
@@ -2678,6 +2680,20 @@ function openExerciseDialog(id = null) {
       },
       { name: 'assisted', type: 'checkbox', label: 'Assisted: less weight is better (like assisted pull-ups)', value: existing?.assisted ?? false },
       {
+        name: 'weightTip',
+        type: 'select',
+        label: 'Weight Tip When Logging',
+        value: existing?.weightTip ?? '',
+        options: [
+          ['', 'Automatic (from the name)'],
+          ['plates', 'Barbell: plates per side'],
+          ['dumbbell', 'Dumbbells: each dumbbell (÷ 2)'],
+          ['stack', 'Two cable stacks: each stack (÷ 2)'],
+          ['none', 'No tip'],
+        ],
+        hint: 'Automatic uses dumbbells for “dumbbell” or “DB” names, two stacks for cable or corded flys, and plates otherwise.',
+      },
+      {
         name: 'linkedActivityId',
         type: 'select',
         label: 'Link To A Best (Optional)',
@@ -2773,7 +2789,7 @@ function openSessionDialog(exerciseId, sessionId = null) {
     existing ? `Edit Session · ${e.name}` : `Log Session · ${e.name}`,
     [
       { name: 'date', type: 'date', label: 'Date', required: true, value: existing?.date ?? core.todayISO(), today: !existing },
-      { type: 'sets', value: sets, unit: e.unit, assisted: Boolean(e.assisted), dumbbell: core.isDumbbell(e.name) },
+      { type: 'sets', value: sets, unit: e.unit, assisted: Boolean(e.assisted), tip: core.weightTipKind(e) },
       { name: 'notes', type: 'textarea', label: 'Notes', value: existing?.notes ?? '', rows: 2 },
       { type: 'tags', value: existing?.tags ?? [] },
       ...(canLink ? [{ name: 'alsoBest', type: 'checkbox', label: `Also log my heaviest set as an attempt for ${linked.name}`, value: true }] : []),
