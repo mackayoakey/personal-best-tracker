@@ -1,6 +1,18 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V24',
+    date: '2026-11-30',
+    title: 'Faster logging',
+    changes: [
+      'New logs use today’s date. It shows as one line (“Today · Change”), and you only tap Change to log a past day.',
+      'Weight and reps carry down: change set 2 and set 3 follows it. Type in set 3 to set it on its own.',
+      'Dumbbell exercises (any name with “dumbbell” or “DB”) show the weight of each dumbbell (÷ 2) instead of plates.',
+      'App updates wait until you finish logging. If you are filling in a form, the update happens when you close it or leave the app.',
+      'Exercise rows no longer run their status into the ＋ button.',
+    ],
+  },
+  {
     number: 'V23',
     date: '2026-11-30',
     title: 'Tabs at the top, cleaner top edge, tap to change a best',
