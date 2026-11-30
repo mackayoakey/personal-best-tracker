@@ -437,6 +437,10 @@ export function formatValue(v, unit) {
 }
 
 // Rounds a time to the nearest whole second (for tidy chart labels).
+export function unitToSeconds(v, unit) {
+  return v * (TIME_FACTOR[normalizeUnit(unit)] ?? 1);
+}
+
 export function roundToSecond(v, unit) {
   const f = TIME_FACTOR[normalizeUnit(unit)];
   return f ? Math.round(v * f) / f : v;
@@ -1081,4 +1085,51 @@ export function normalizeData(raw, today = todayISO()) {
   const strava = raw.strava && typeof raw.strava === 'object' ? raw.strava : undefined;
 
   return { version: SCHEMA_VERSION, activities, ideas, exercises, categories, customUnits, tags, ...(strava ? { strava } : {}) };
+}
+
+// ---------- standing: what is done and what is left, at a glance ----------
+// level: 'done' (this year's goal reached, or a Personal Best beaten this year when there is no goal),
+//        'progress' (attempts this year, still working on it), 'idle' (nothing logged this year).
+// goal: null (no goal) or { target, reached, gap, attempted }. gap is how far this year's best is from the target.
+// record: 'beaten' (beat the Personal Best you set out to beat), 'new' (a new all-time best this year),
+//         'gap' (this year's best is behind the Personal Best by recordGap), or null.
+export function standing(activity, today = todayISO()) {
+  const year = currentYear(today);
+  const yb = yearBest(activity, year);
+  const pb = personalBest(activity);
+  const attempted = activity.attempts.some((t) => yearOf(t.date) === year);
+  let goal = null;
+  if (!activity.trackOnly && activity.target != null) {
+    const reached = Boolean(activity.reachedGoal);
+    const gap = reached || !attempted || !yb ? null : Math.abs(activity.target - yb.value);
+    goal = { target: activity.target, reached, gap, attempted };
+  }
+  let record = null;
+  let recordGap = null;
+  if (activity.beaten) record = 'beaten';
+  else if (pb && pb.source === 'attempt' && yearOf(pb.date) === year && attempted) {
+    // Only a "new" best when there was something earlier to beat.
+    const earlier = bestBefore(activity, findAttempt(activity, pb.attemptId));
+    if (earlier !== null) record = 'new';
+  }
+  if (!record && yb && pb && isBetter(pb.value, yb.value, activity.direction)) {
+    record = 'gap';
+    recordGap = Math.abs(pb.value - yb.value);
+  }
+  const level = goal?.reached || (!goal && (record === 'beaten' || record === 'new')) ? 'done' : attempted ? 'progress' : 'idle';
+  return { level, goal, record, recordGap, yearBest: yb, personalBest: pb, attempted, year };
+}
+
+// Totals for the top of the Bests page.
+export function yearSummary(data, today = todayISO()) {
+  const list = data.activities.filter((a) => !a.archived);
+  const st = list.map((a) => standing(a, today));
+  return {
+    year: currentYear(today),
+    total: list.length,
+    goals: st.filter((s) => s.goal).length,
+    goalsReached: st.filter((s) => s.goal?.reached).length,
+    records: st.filter((s) => s.record === 'beaten' || s.record === 'new').length,
+    active: st.filter((s) => s.attempted).length,
+  };
 }

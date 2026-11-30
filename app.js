@@ -47,6 +47,7 @@ const state = {
   eQ: '',
   eSort: 'manual',
   showArchived: false,
+  bStatus: 'all', // Bests filter: all, done, progress, idle
   runMetric: 'pace', // Running chart: pace, efficiency, hr, distance
   runRange: '12m', // 12m, year, all
   runBand: 'all', // distance filter
@@ -343,11 +344,12 @@ function greeting() {
 }
 
 function tabsView(active) {
+  const tab = (key, href, icon, label) =>
+    `<a class="tab${active === key ? ' active' : ''}" href="${href}"${active === key ? ' aria-current="page"' : ''}><span class="tab-icon" aria-hidden="true">${icon}</span><span>${label}</span></a>`;
   return `<nav class="tabs" aria-label="Sections">
-    <a class="tab${active === 'bests' ? ' active' : ''}" href="#/"${active === 'bests' ? ' aria-current="page"' : ''}>Bests</a>
-    <a class="tab${active === 'running' ? ' active' : ''}" href="#/running"${active === 'running' ? ' aria-current="page"' : ''}>Running</a>
-    <button class="tab-log" type="button" data-action="quick-log" aria-label="Quick log">＋</button>
-    <a class="tab${active === 'exercises' ? ' active' : ''}" href="#/exercises"${active === 'exercises' ? ' aria-current="page"' : ''}>Exercises</a>
+    ${tab('bests', '#/', '🏆', 'Bests')}
+    ${tab('running', '#/running', '🏃', 'Running')}
+    ${tab('exercises', '#/exercises', '🏋️', 'Exercises')}
   </nav>`;
 }
 
@@ -458,20 +460,30 @@ function dashboardView() {
         <button class="btn primary big" data-action="new-activity">＋ Add Your First Activity</button>
       </section>`;
   }
-  const reached = list.filter((a) => a.reachedGoal).length;
-  const goals = list.filter((a) => !a.trackOnly && a.target != null).length;
-  const summary = `${list.length} activit${list.length === 1 ? 'y' : 'ies'}` + (goals ? ` · ${reached} of ${goals} goal${goals === 1 ? '' : 's'} reached` : '');
-  const shown = finderList('b', list);
-  const hint = list.length > 1 && canReorder('b') ? '<p class="hint">Tip: press and hold a tile, then drag to reorder.</p>' : '';
+  const sum = core.yearSummary(state.data, today);
+  const counts = { all: list.length, done: 0, progress: 0, idle: 0 };
+  const levels = new Map(list.map((a) => [a.id, core.standing(a, today).level]));
+  for (const l of levels.values()) counts[l] += 1;
+  const filter = counts[state.bStatus] || state.bStatus === 'all' ? state.bStatus : 'all';
+  const shown = finderList('b', list).filter((a) => filter === 'all' || levels.get(a.id) === filter);
+  const statusChips = [['all', 'All'], ['done', 'Done'], ['progress', 'In Progress'], ['idle', 'To Do']]
+    .map(([k, l]) => `<button type="button" class="chip${filter === k ? ' active' : ''}" data-action="b-status" data-value="${k}">${k === 'all' ? '' : `<span class="lvl ${k} mini" aria-hidden="true">${LEVEL_ICON[k]}</span>`}${l}<span class="count">${counts[k]}</span></button>`)
+    .join('');
+  const hint = list.length > 1 && canReorder('b') && filter === 'all' ? '<p class="hint">Tip: press and hold a tile, then drag to reorder.</p>' : '';
   return `${notice}
     ${tabsView('bests')}
     <section class="hero">
       <h1>${greeting()} 👋</h1>
-      <p class="sub">${summary}</p>
+      <p class="sub">Your ${sum.year} so far</p>
     </section>
-    <div class="toolbar"><span class="sub">Your Bests</span>${viewToggle('bests', state.bView)}</div>
-    ${finderHTML('b', list.length)}
-    ${shown.length || !list.length ? '' : '<p class="sub">Nothing matches your search.</p>'}
+    <section class="glance" aria-label="${sum.year} at a glance">
+      <div><strong>${sum.goals ? `${sum.goalsReached}<small>/${sum.goals}</small>` : '—'}</strong><span>${sum.goals ? 'Goals reached' : 'No goals set'}</span></div>
+      <div><strong>${sum.records}</strong><span>Personal Bests beaten</span></div>
+      <div><strong>${sum.active}<small>/${sum.total}</small></strong><span>Tried in ${sum.year}</span></div>
+    </section>
+    <div class="chips status-chips">${statusChips}</div>
+    <div class="toolbar">${finderHTML('b', list.length) || '<span></span>'}${viewToggle('bests', state.bView)}</div>
+    ${shown.length || !list.length ? '' : `<p class="sub">${filter === 'all' ? 'Nothing matches your search.' : 'Nothing here right now.'}</p>`}
     ${
       state.bView === 'list'
         ? `<div class="rows">${shown.map((a) => bestRow(a, today)).join('')}</div>
@@ -532,19 +544,51 @@ function bestPill(tr) {
   return m ? `<span class="pill ${m[0]}">${m[1]}</span>` : '<span class="pill muted">No Trend Yet</span>';
 }
 
-// One short line: how far to the year goal and to the Personal Best, and days left.
-function statusLine(a, prog, left) {
-  const parts = [];
-  if (prog) parts.push(prog.met ? `${core.goalYear(a)} goal reached 🎉` : `${fmtValue(Number(prog.gap.toFixed(4)), a.unit)} to ${core.goalYear(a)} goal`);
-  const st = core.oldBestStatus(a);
-  if (st.hasOld) {
-    parts.push(st.beaten ? '🏆 Personal Best beaten' : st.gap !== null ? `${fmtValue(Number(st.gap.toFixed(4)), a.unit)} to beat Personal Best` : 'Beat your Personal Best');
+// ---------- standing lines: what is done and what is left ----------
+
+const LEVEL_ICON = { done: '✓', progress: '', idle: '' }; // progress and idle are drawn as rings in CSS
+const LEVEL_LABEL = { done: 'Done for this year', progress: 'In progress', idle: 'To do: nothing logged this year' };
+
+// Small time gaps read better in seconds: "18 sec", not "0:18 min".
+function gapText(gap, a) {
+  const unit = core.normalizeUnit(a.unit);
+  if (unit === 'min' || unit === 'hr') {
+    const secs = core.unitToSeconds(gap, unit);
+    if (secs < 60) return `${Number(secs.toFixed(secs < 10 ? 1 : 0))} sec`;
   }
-  const next = core.milestoneStatus(a).next;
-  if (next && !a.trackOnly) parts.push(`Next: ${fmtValue(next.value, a.unit)}`);
-  if (left !== null) parts.push(daysText(left));
-  return parts.join(' · ');
+  return fmtValue(Number(gap.toFixed(4)), a.unit);
 }
+
+// The goal line: reached, how far to go, or not started.
+function goalLineText(a, st, today) {
+  const g = st.goal;
+  if (!g) return '';
+  const left = core.goalDaysLeft(a, today);
+  const days = left !== null && !g.reached ? ` · ${daysText(left)}` : '';
+  if (g.reached) return `🎯 ${st.year} goal of ${fmtValue(g.target, a.unit)} reached`;
+  if (!g.attempted) return `🎯 Goal ${fmtValue(g.target, a.unit)} · no attempts in ${st.year} yet${days}`;
+  const next = core.milestoneStatus(a).next;
+  return `🎯 ${gapText(g.gap, a)} to your ${st.year} goal of ${fmtValue(g.target, a.unit)}${next ? ` · next stop ${fmtValue(next.value, a.unit)}` : ''}${days}`;
+}
+
+// The record line: beat it, a new best this year, or how far this year's best is behind it.
+function recordLineText(a, st) {
+  if (st.record === 'beaten') return '🏆 You beat your Personal Best';
+  if (st.record === 'new') return `🏆 New Personal Best in ${st.year}`;
+  if (st.record === 'gap') return `${gapText(st.recordGap, a)} off your Personal Best`;
+  return '';
+}
+
+// The one line a compact row has room for: the most useful thing to know.
+function headlineText(a, st, today) {
+  if (st.goal) return goalLineText(a, st, today);
+  const rec = recordLineText(a, st);
+  if (rec) return rec;
+  if (a.trackOnly) return st.attempted ? `Tracking · ${st.year} best ${fmtValue(st.yearBest.value, a.unit)}` : `Tracking · no attempts in ${st.year} yet`;
+  return st.attempted ? `Logged in ${st.year} · no goal set` : `No attempts in ${st.year} yet`;
+}
+
+const levelIcon = (st) => `<span class="lvl ${st.level}" title="${LEVEL_LABEL[st.level]}" aria-label="${LEVEL_LABEL[st.level]}">${LEVEL_ICON[st.level]}</span>`;
 
 function miniStats(a) {
   const year = core.currentYear();
@@ -560,53 +604,61 @@ function miniStats(a) {
 }
 
 function cardView(a, today) {
+  const st = core.standing(a, today);
   const prog = core.progress(a);
   const tr = core.trend(a);
-  const left = core.goalDaysLeft(a, today);
-  const needsGoal = !a.trackOnly && a.target == null;
   const pct = prog ? Math.round(prog.fraction * 100) : 0;
-  const spark = sparkline(tr, {
-    target: a.trackOnly ? null : a.target,
-    start: core.oldBest(a)?.value ?? null,
-    goalDay: a.goalDate && !a.trackOnly ? core.dayNumber(a.goalDate) : null,
-  });
-  const line = needsGoal ? '' : statusLine(a, prog, left);
+  const goalLine = st.goal
+    ? goalLineText(a, st, today)
+    : a.trackOnly
+      ? ''
+      : `No ${st.year} goal. <button class="link" type="button" data-action="set-goal" data-id="${a.id}">Set one</button>`;
+  const recordLine = recordLineText(a, st);
+  const spark =
+    tr.status === 'none'
+      ? ''
+      : sparkline(tr, {
+          target: a.trackOnly ? null : a.target,
+          start: core.oldBest(a)?.value ?? null,
+          goalDay: a.goalDate && !a.trackOnly ? core.dayNumber(a.goalDate) : null,
+        });
   return `
-    <article class="card compact${a.reachedGoal ? ' reached' : ''}" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
+    <article class="card compact lvl-${st.level}" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
       <div class="card-body">
         <div class="card-head">
+          ${levelIcon(st)}
           <h2>${esc(a.name)}</h2>
-          <div class="badges">${badges(a)}</div>
           <button class="btn primary small" type="button" data-action="log" data-id="${a.id}">＋ Log</button>
         </div>
         ${miniStats(a)}
-        ${prog ? `<div class="progress thin" role="img" aria-label="${pct} percent of the way to target"><span style="width:${pct}%"></span></div>` : ''}
-        ${line ? `<p class="sub tight">${line}</p>` : ''}
-        ${needsGoal ? '<p class="sub tight">No goal yet. <button class="link" type="button" data-action="set-goal" data-id="' + a.id + '">Set a Goal</button></p>' : ''}
-        ${!core.oldBest(a) && !a.trackOnly ? '<p class="sub tight">' + (a.noOldBest ? 'No Personal Best to beat for now.' : 'No Personal Best to beat yet.') + ' <button class="link" type="button" data-action="edit-oldbest" data-id="' + a.id + '">Add Personal Best</button></p>' : ''}
+        ${prog && st.attempted ? `<div class="progress thin${st.goal?.reached ? ' done' : ''}" role="img" aria-label="${pct} percent of the way to your goal"><span style="width:${pct}%"></span></div>` : ''}
+        <ul class="card-lines">
+          ${goalLine ? `<li class="${st.goal?.reached ? 'good' : ''}">${goalLine}</li>` : ''}
+          ${recordLine ? `<li class="${st.record === 'gap' ? '' : 'good'}">${recordLine}</li>` : ''}
+          ${!st.attempted && !st.goal && !recordLine ? `<li class="muted">No attempts in ${st.year} yet</li>` : ''}
+        </ul>
         ${directionNotice(a)}
-        <div class="card-trend">${spark}${bestPill(tr)}</div>
+        ${spark ? `<div class="card-trend">${spark}${bestPill(tr)}</div>` : ''}
       </div>
     </article>`;
 }
 
 function bestRow(a, today) {
+  const st = core.standing(a, today);
   const prog = core.progress(a);
-  const tr = core.trend(a);
-  const pb = core.personalBest(a);
-  const yb = core.yearBest(a);
   const pct = prog ? Math.round(prog.fraction * 100) : 0;
-  const sub = [pb ? `Personal ${fmtValue(pb.value, a.unit)}` : '', yb ? `${core.currentYear()} ${fmtValue(yb.value, a.unit)}` : `No ${core.currentYear()} attempts`].filter(Boolean).join(' · ');
+  const shown = st.yearBest ?? null;
   return `
-    <article class="row-card" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
+    <article class="row-card lvl-${st.level}" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
+      ${levelIcon(st)}
       <div class="row-main">
         <strong>${esc(a.name)}</strong>
-        <span class="sub">${sub}</span>
-        ${prog ? `<div class="progress thin"><span style="width:${pct}%"></span></div>` : ''}
+        <span class="sub row-line">${headlineText(a, st, today)}</span>
+        ${prog && st.attempted ? `<div class="progress thin${st.goal?.reached ? ' done' : ''}"><span style="width:${pct}%"></span></div>` : ''}
       </div>
       <div class="row-side">
-        <span class="row-top">${a.trackOnly ? 'Track only' : a.target == null ? 'No goal' : `🎯 ${fmtValue(a.target, a.unit)}`}</span>
-        ${bestPill(tr)}
+        <span class="row-top">${shown ? fmtValue(shown.value, a.unit) : '—'}</span>
+        <span class="sub">${st.year} best</span>
       </div>
       <button class="btn primary small plus" type="button" data-action="log" data-id="${a.id}" aria-label="Log attempt for ${esc(a.name)}">＋</button>
     </article>`;
@@ -1994,15 +2046,11 @@ function render() {
   view.innerHTML = html;
   document.title = title;
   if (route.name === 'runmap' || route.name === 'run') mountMap(route);
-  if (route.name === 'exercises') {
-    addBtn.textContent = '＋';
-    addBtn.setAttribute('aria-label', 'New Exercise');
-    addBtn.hidden = !state.data.exercises.length;
-  } else {
-    addBtn.textContent = '＋';
-    addBtn.setAttribute('aria-label', 'New Activity');
-    addBtn.hidden = route.name !== 'dashboard' || !state.data.activities.length;
-  }
+  // One button for the thing you do most: log. It logs a session on Exercises and an attempt everywhere else.
+  const onExercises = route.name === 'exercises' || route.name === 'exercise';
+  addBtn.textContent = '＋ Log';
+  addBtn.setAttribute('aria-label', onExercises ? 'Log a session' : 'Log an attempt');
+  addBtn.hidden = onExercises ? !state.data.exercises.length : !state.data.activities.length;
 }
 
 // ---------- dialogs ----------
@@ -3182,6 +3230,10 @@ function onViewClick(e) {
     case 'delete-all-ideas':
       confirmDeleteAllIdeas();
       break;
+    case 'b-status':
+      state.bStatus = el.dataset.value;
+      render();
+      break;
     case 'strava-settings':
       openStravaSettings();
       break;
@@ -3444,7 +3496,12 @@ view.addEventListener('change', (e) => {
 });
 view.addEventListener('pointerdown', onPressStart);
 
-addBtn.addEventListener('click', () => (parseRoute().name === 'exercises' ? openExerciseDialog() : openActivityDialog()));
+addBtn.addEventListener('click', () => {
+  const r = parseRoute();
+  if (r.name === 'exercise') openSessionDialog(r.id);
+  else if (r.name === 'detail') openAttemptDialog(r.id);
+  else openQuickLog(r.name === 'exercises' ? 'session' : 'attempt');
+});
 statusEl.addEventListener('click', () => {
   if (state.status === 'error' || state.status === 'pending' || state.status === 'offline') {
     if (isConfigured()) pull();
