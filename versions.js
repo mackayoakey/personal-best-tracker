@@ -1,6 +1,19 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V22',
+    date: '2026-11-29',
+    title: 'Clearer Bests page and simpler navigation',
+    changes: [
+      'Bests, Running and Exercises are now three equal tabs along the bottom.',
+      'One ＋ Log button at the top logs an attempt (or a session on Exercises). New Activity is at the end of your list.',
+      'The top of Bests shows your year so far: goals reached, Personal Bests beaten, and how many activities you have tried this year.',
+      'Every Best shows its status: ✓ done for the year, in progress, or to do. Filter by status with the chips.',
+      'Cards and rows now say plainly how far you are from your goal and your Personal Best, for example “18 sec off your Personal Best”.',
+      'The “Add Personal Best” line is gone from the cards. Open an activity to add one.',
+    ],
+  },
+  {
     number: 'V21',
     date: '2026-11-29',
     title: 'Strava runs, trends and a heat map',
