@@ -2,6 +2,8 @@
 import * as core from './core.js';
 import * as gh from './github.js';
 import { VERSIONS } from './versions.js';
+import * as running from './running.js';
+import * as strava from './strava.js';
 import { isUnlocked, showLock, lockNow, unlockedUntil } from './lock.js';
 
 const CONFIG_KEY = 'pbt.config';
@@ -45,6 +47,14 @@ const state = {
   eQ: '',
   eSort: 'manual',
   showArchived: false,
+  runMetric: 'pace', // Running chart: pace, efficiency, hr, distance
+  runRange: '12m', // 12m, year, all
+  runBand: 'all', // distance filter
+  raceEffort: '5K',
+  runListLimit: 15,
+  mapYear: 'all',
+  mapCenter: null, // keeps the heat map where you left it
+  stravaApplied: false,
 };
 
 function readJSON(key, fallback) {
@@ -192,6 +202,7 @@ async function pull() {
     if (JSON.stringify(incoming) !== JSON.stringify(state.data)) {
       state.data = incoming;
       render();
+      if (state.stravaApplied) queueMicrotask(applyStravaRuns); // another device may not have seen the newest runs yet
     }
     state.lastSynced = new Date().toISOString();
     persistCache();
@@ -334,6 +345,7 @@ function greeting() {
 function tabsView(active) {
   return `<nav class="tabs" aria-label="Sections">
     <a class="tab${active === 'bests' ? ' active' : ''}" href="#/"${active === 'bests' ? ' aria-current="page"' : ''}>Bests</a>
+    <a class="tab${active === 'running' ? ' active' : ''}" href="#/running"${active === 'running' ? ' aria-current="page"' : ''}>Running</a>
     <button class="tab-log" type="button" data-action="quick-log" aria-label="Quick log">＋</button>
     <a class="tab${active === 'exercises' ? ' active' : ''}" href="#/exercises"${active === 'exercises' ? ' aria-current="page"' : ''}>Exercises</a>
   </nav>`;
@@ -627,7 +639,7 @@ function detailView(a) {
         <div class="attempt-main">
           <strong>${fmtValue(t.result, a.unit)}</strong>
           <span class="sub">${fmtDate(t.date)}</span>
-          ${t.id === pbId ? '<span class="badge">Personal Best</span>' : ''}${t.id === ybId ? `<span class="badge">${year} Best</span>` : ''}${t.id === oldId && t.id !== pbId ? '<span class="badge">Starting Personal Best</span>' : ''}${core.isNewAttempt(t) ? '' : '<span class="sub">(before 11/15/2026)</span>'}
+          ${t.id === pbId ? '<span class="badge">Personal Best</span>' : ''}${t.id === ybId ? `<span class="badge">${year} Best</span>` : ''}${t.id === oldId && t.id !== pbId ? '<span class="badge">Starting Personal Best</span>' : ''}${core.isNewAttempt(t) ? '' : '<span class="sub">(before 11/15/2026)</span>'}${t.strava ? `<a class="badge strava" href="#/run/${t.strava.id}">Strava</a>` : ''}
         </div>
         ${t.notes ? `<p class="notes">${esc(t.notes)}</p>` : ''}
         ${tagChipsHTML(t.tags)}
@@ -1287,6 +1299,614 @@ function checkWeekly() {
   showWeekly();
 }
 
+// ---------- running (Strava) ----------
+
+const S = strava.store;
+const fmtMi = (v) => (v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1));
+const fmtPace = (secs) => (secs ? `${running.fmtClock(secs)}/mi` : '—');
+
+function ago(iso) {
+  if (!iso) return 'never';
+  const mins = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const h = Math.round(mins / 60);
+  if (h < 24) return `${h} hr ago`;
+  const d = Math.round(h / 24);
+  return `${d} day${d === 1 ? '' : 's'} ago`;
+}
+
+function stravaStatusText() {
+  const st = S.state;
+  if (!st) return S.connect?.code ? 'Connecting… the first sync starts within a minute.' : 'Not connected';
+  if (st.status === 'ok') {
+    const importing = st.detailQueue > 0 ? ` · Importing details: ${st.detailedCount} of ${st.runCount} runs` : '';
+    return `Synced ${ago(st.lastSuccessAt)} · ${st.runCount} runs${importing}`;
+  }
+  return st.message || st.status;
+}
+
+function linkedActivity(effort) {
+  const id = state.data.strava?.links?.[effort];
+  return id ? core.findActivity(state.data, id) : null;
+}
+
+const chip = (action, key, value, current, label) =>
+  `<button type="button" class="chip${current === value ? ' active' : ''}" data-action="${action}" data-${key}="${esc(value)}">${esc(label)}</button>`;
+
+const RANGES = [['12m', '12 Months'], ['year', 'This Year'], ['all', 'All Time']];
+
+// Mixes from cool (low) to warm (high).
+function heatColor(t) {
+  const a = [127, 196, 192];
+  const b = [232, 112, 74];
+  const c = a.map((v, i) => Math.round(v + (b[i] - v) * Math.min(1, Math.max(0, t))));
+  return `rgb(${c.join(',')})`;
+}
+
+// A scatter of runs over time: each dot is a run (bigger = longer, color = heart rate), a solid trend line,
+// and a dashed projection. Faster is drawn higher for pace and times.
+function runChart({ points, f, lowerBetter, fmtY, projection = null, highlight = null, aria }) {
+  if (points.length < 2) return '<p class="sub">Not enough runs in this range yet.</p>';
+  const W = 640;
+  const H = 330;
+  const L = 82;
+  const R = 26;
+  const T = 30;
+  const B = 46;
+  const xs = points.map((p) => p.x);
+  const dMin = Math.min(...xs);
+  const dMax = Math.max(...xs);
+  let xMin = dMin;
+  let xMax = dMax;
+  if (projection) xMax = Math.max(xMax, running.dayOf(projection.date));
+  if (xMin === xMax) {
+    xMin -= 1;
+    xMax += 1;
+  }
+  // Leave out the odd extreme run when choosing the scale, so one GPS glitch doesn't flatten everything.
+  const sorted = points.map((p) => p.y).sort((a, b) => a - b);
+  const q = (p) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))];
+  const ys = [q(0.02), q(0.98)];
+  if (f) ys.push(f.at(dMin), f.at(dMax));
+  if (projection) ys.push(projection.value);
+  let yMin = Math.min(...ys);
+  let yMax = Math.max(...ys);
+  const pad = (yMax - yMin) * 0.08 || Math.abs(yMax) * 0.05 || 1;
+  yMin -= pad;
+  yMax += pad;
+  const invert = lowerBetter === true;
+  const sx = (x) => L + ((x - xMin) / (xMax - xMin)) * (W - L - R);
+  const sy = (y) => {
+    const t = (Math.min(yMax, Math.max(yMin, y)) - yMin) / (yMax - yMin);
+    return T + (invert ? t : 1 - t) * (H - T - B);
+  };
+  const out = [];
+  for (let i = 0; i <= 4; i++) {
+    const v = yMin + ((yMax - yMin) * i) / 4;
+    out.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}"/>`);
+    out.push(`<text class="axis" x="${L - 10}" y="${sy(v) + 6}" text-anchor="end">${fmtY(v)}</text>`);
+  }
+  // Date ticks: years for long ranges, months otherwise.
+  const span = xMax - xMin;
+  const toISO = (x) => new Date(x * 86400000).toISOString().slice(0, 10);
+  const ticks = [];
+  if (span > 540) {
+    const step = Math.max(1, Math.ceil(span / 365 / 6));
+    for (let y = Number(toISO(xMin).slice(0, 4)) + 1; y <= Number(toISO(xMax).slice(0, 4)); y += step) ticks.push([core.dayNumber(`${y}-01-01`), String(y)]);
+  } else {
+    const step = span > 240 ? 3 : span > 120 ? 2 : 1;
+    let [y, m] = toISO(xMin).split('-').map(Number);
+    for (let i = 0; i < 40; i++) {
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+      const x = core.dayNumber(`${y}-${String(m).padStart(2, '0')}-01`);
+      if (x > xMax) break;
+      if ((m - 1) % step === 0) ticks.push([x, new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'short', ...(m === 1 ? { year: '2-digit' } : {}) })]);
+    }
+  }
+  for (const [x, label] of ticks) {
+    out.push(`<line class="grid faint" x1="${sx(x)}" x2="${sx(x)}" y1="${T}" y2="${H - B}"/>`);
+    out.push(`<text class="axis" x="${sx(x)}" y="${H - 16}" text-anchor="middle">${esc(label)}</text>`);
+  }
+  if (invert) out.push(`<text class="axis hint" x="${L + 4}" y="${T - 10}" text-anchor="start">↑ Faster</text>`);
+  else if (lowerBetter === false) out.push(`<text class="axis hint" x="${L + 4}" y="${T - 10}" text-anchor="start">↑ Better</text>`);
+
+  const hrs = points.map((p) => p.run.hr).filter(Boolean);
+  const hrLo = hrs.length ? Math.min(...hrs) : 0;
+  const hrHi = hrs.length ? Math.max(...hrs) : 1;
+  const dots = points
+    .map((p) => {
+      const r = Math.min(9, 3 + Math.sqrt(running.miles(p.run)) * 1.5);
+      const hot = highlight?.has(p.run.id);
+      const fill = hot ? 'var(--accent)' : p.run.hr ? heatColor((p.run.hr - hrLo) / (hrHi - hrLo || 1)) : 'var(--muted)';
+      return `<circle class="rdot${hot ? ' hot' : ''}" cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="${(hot ? r + 1.5 : r).toFixed(1)}" fill="${fill}" data-action="open-run" data-id="${p.run.id}"><title>${esc(p.run.name)} · ${fmtDate(p.run.date)} · ${fmtY(p.y)}</title></circle>`;
+    })
+    .join('');
+  out.push(dots);
+  if (f) out.push(`<line class="fitline" x1="${sx(dMin)}" y1="${sy(f.at(dMin))}" x2="${sx(dMax)}" y2="${sy(f.at(dMax))}"/>`);
+  if (f && projection) {
+    const px = running.dayOf(projection.date);
+    out.push(`<line class="projline" x1="${sx(dMax)}" y1="${sy(f.at(dMax))}" x2="${sx(px)}" y2="${sy(projection.value)}"/>`);
+    out.push(`<circle class="projdot" cx="${sx(px)}" cy="${sy(projection.value)}" r="6"/>`);
+    out.push(`<text class="ref" x="${sx(px) - 10}" y="${sy(projection.value) - 12}" text-anchor="end">${fmtY(projection.value)}</text>`);
+  }
+  return `<svg class="chart runchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${out.join('')}</svg>`;
+}
+
+const CONF_TEXT = { strong: 'a clear trend', moderate: 'a moderate trend', weak: 'a weak trend, mostly day-to-day variation', none: '' };
+
+function progressPanel() {
+  const metric = running.METRICS[state.runMetric] ? state.runMetric : 'pace';
+  const m = running.METRICS[metric];
+  const today = core.todayISO();
+  const points = running.metricPoints(S.runs, metric, { range: state.runRange, band: state.runBand, today });
+  const f = running.fit(points);
+  const conf = running.confidence(f);
+  const proj = conf === 'strong' || conf === 'moderate' ? running.project(f, today, 182) : null;
+  const fmtY = (v) => m.fmt(v);
+  let summary = '';
+  if (points.length < 2) summary = '';
+  else if (!f || conf === 'none') summary = `<p class="sub">${points.length} runs. A trend needs at least 6 runs spread over 4 weeks.</p>`;
+  else {
+    const first = f.at(Math.min(...points.map((p) => p.x)));
+    const last = f.at(Math.max(...points.map((p) => p.x)));
+    const change = running.monthlyChange(f, m.lowerBetter);
+    const better = m.lowerBetter === null ? null : change > 0;
+    const perMonth = metric === 'pace' ? `${Math.abs(Math.round(f.slope * 30.44))} sec/mi` : `${m.fmt(Math.abs(f.slope * 30.44))} ${m.unit}`;
+    const word = m.lowerBetter === null ? (f.slope > 0 ? 'rising' : 'falling') : better ? 'improving' : 'slipping';
+    summary = `<p class="trend ${better === null ? '' : better ? 'on-track' : 'off-track'}">${better === null ? '→' : better ? '↗' : '↘'} ${m.label} ${word} about ${perMonth} per month</p>
+      <p class="sub">Along the trend line: ${fmtY(first)} → ${fmtY(last)} ${m.unit === '/mi' ? 'per mile' : m.unit} over ${points.length} runs. That is ${CONF_TEXT[conf]}.</p>
+      ${proj ? `<p class="sub">If it keeps up: about <strong>${fmtY(proj.value)}${m.unit === '/mi' ? '/mi' : ` ${m.unit}`}</strong> by ${fmtDate(proj.date)} (dashed line).</p>` : conf === 'weak' ? '<p class="sub">Too noisy to project yet. Try a narrower distance, or Efficiency, which allows for how hard you ran.</p>' : ''}`;
+  }
+  return `<section class="panel">
+    <div class="panel-head"><h2>📈 Am I Improving?</h2></div>
+    <div class="chips">${Object.entries(running.METRICS).map(([k, v]) => chip('run-metric', 'value', k, metric, v.label)).join('')}</div>
+    <div class="chips">${RANGES.map(([k, l]) => chip('run-range', 'value', k, state.runRange, l)).join('')}</div>
+    <div class="chips">${Object.entries(running.DISTANCE_BANDS).map(([k, [l]]) => chip('run-band', 'value', k, state.runBand, l)).join('')}</div>
+    ${runChart({ points, f, lowerBetter: m.lowerBetter, fmtY, projection: proj, aria: `${m.label} of each run over time` })}
+    <p class="sub tiny">Each dot is a run: bigger is longer, warmer color is a higher heart rate. Tap a dot to open the run. ${esc(m.help)}</p>
+    ${summary}
+  </section>`;
+}
+
+function racePanel() {
+  const effort = running.RACE_EFFORTS.includes(state.raceEffort) ? state.raceEffort : '5K';
+  const today = core.todayISO();
+  const all = running.effortPoints(S.runs, effort, { range: 'all', today });
+  const points = all.filter((p) => running.inRange(p.run, state.runRange, today));
+  const bests = running.monthlyBests(points);
+  const f = running.fit(bests);
+  const conf = running.confidence(f);
+  const a = linkedActivity(effort);
+  const highlight = new Set(a ? a.attempts.filter((t) => t.strava?.effort === effort).map((t) => t.strava.id) : bests.map((p) => p.run.id));
+  const fastest = all.reduce((b, p) => (!b || p.y < b.y ? p : b), null);
+  const year = core.currentYear();
+  const yearPts = all.filter((p) => core.yearOf(p.run.date) === year);
+  const yearBest = yearPts.reduce((b, p) => (!b || p.y < b.y ? p : b), null);
+  const p6 = conf === 'strong' || conf === 'moderate' ? running.project(f, today, 182) : null;
+  const p12 = p6 ? running.project(f, today, 365) : null;
+  const fmtY = (v) => running.fmtClock(v);
+  const pending = S.state?.detailQueue > 0;
+  const label = running.effortLabel(effort);
+  const stats = all.length
+    ? `<div class="mini-stats n3">
+        <div><span class="label">All-Time Best</span><span class="value">${fmtY(fastest.y)}</span><span class="sub">${fmtDate(fastest.run.date)}</span></div>
+        <div><span class="label">${year} Best</span><span class="value">${yearBest ? fmtY(yearBest.y) : '—'}</span><span class="sub">${yearBest ? fmtDate(yearBest.run.date) : 'None yet'}</span></div>
+        <div><span class="label">In 6 Months</span><span class="value">${p6 ? fmtY(Math.max(p6.value, fastest.y * 0.9)) : '—'}</span><span class="sub">${p6 ? 'if the trend holds' : 'not enough to project'}</span></div>
+      </div>`
+    : '';
+  return `<section class="panel">
+    <div class="panel-head"><h2>⏱️ Mile, 5K and 10K</h2></div>
+    <div class="chips">${running.RACE_EFFORTS.map((k) => chip('race-effort', 'value', k, effort, running.effortLabel(k))).join('')}</div>
+    ${all.length ? stats : `<p class="sub">${pending ? `${label} times appear as Strava's run details import (${S.state.detailedCount} of ${S.state.runCount} runs so far).` : `No ${label} efforts yet. Strava finds the fastest ${label} inside any run that long.`}</p>`}
+    ${points.length ? runChart({ points, f, lowerBetter: true, fmtY, projection: p6, highlight, aria: `${label} times over time` }) : ''}
+    ${all.length ? `<p class="sub tiny">Every run's fastest ${label} stretch, even inside a longer run. Orange dots ${a ? `count toward your ${esc(a.name)} Best` : 'are your best of each month'}. The trend line follows your fastest ${label} each month.</p>` : ''}
+    ${f && conf !== 'none' ? `<p class="sub">${running.monthlyChange(f, true) > 0 ? `Getting faster by about ${Math.round(running.monthlyChange(f, true))} sec per month` : `Slowing by about ${Math.round(-running.monthlyChange(f, true))} sec per month`} (${CONF_TEXT[conf]}).${p12 ? ` A year from now that points to about ${fmtY(Math.max(p12.value, fastest.y * 0.88))}.` : ''}</p>` : ''}
+    <p class="sub">${a ? `Counts toward <a href="#/activity/${a.id}">${esc(a.name)}</a>: a run becomes an attempt on its own when it is your best ${label} of its year so far.` : `Not linked to a Best yet. <button class="link" type="button" data-action="strava-settings">Link it</button>`}</p>
+  </section>`;
+}
+
+function runRow(r) {
+  const pace = running.paceSecPerMile(r);
+  return `<li class="run-row" data-action="open-run" data-id="${r.id}">
+    <div><strong>${esc(r.name)}</strong><span class="sub">${fmtDate(r.date)}${r.type !== 'Run' ? ` · ${esc(r.type === 'TrailRun' ? 'Trail' : r.type === 'VirtualRun' ? 'Virtual' : r.type)}` : ''}${r.trainer ? ' · Treadmill' : ''}</span></div>
+    <div class="run-nums"><span>${fmtMi(running.miles(r))} mi</span><span class="sub">${fmtPace(pace)}${r.hr ? ` · ${Math.round(r.hr)} bpm` : ''}</span></div>
+  </li>`;
+}
+
+function runningView() {
+  const connected = strava.isConnected();
+  const head = `${tabsView('running')}
+    <section class="hero"><h1>Running</h1><p class="sub">${esc(stravaStatusText())}</p></section>`;
+  if (!isConfigured()) {
+    return `${head}<div class="notice">☁️ Connect GitHub first (☰ → Sync Settings). Strava runs are saved in the same private repository. <button class="link" data-action="settings">Connect</button></div>`;
+  }
+  if (!S.runs.length) {
+    return `${head}
+      <section class="panel welcome-run">
+        <h2>Bring In Your Strava Runs</h2>
+        <p class="sub">Every run, back to your first: pace, heart rate, distance, your fastest mile, 5K and 10K inside each run, and a heat map of everywhere you've run. New runs arrive on their own.</p>
+        ${S.state?.status === 'error' ? `<p class="warn-note">${esc(S.state.message)}</p>` : ''}
+        ${S.connect?.code && !connected && S.state?.status !== 'error' ? '<p class="sub">Connecting… the first sync usually takes a minute or two. This page updates when it is done.</p>' : ''}
+        <button class="btn primary big" type="button" data-action="strava-settings">${hasStravaSetup() ? 'Strava Settings' : 'Connect Strava'}</button>
+      </section>`;
+  }
+  const year = core.currentYear();
+  const ty = running.totals(S.runs, (r) => core.yearOf(r.date) === year);
+  const at = running.totals(S.runs);
+  const recent = [...S.runs].reverse().slice(0, state.runListLimit);
+  const placesCount = running.places(S.runs).length;
+  return `${head}
+    ${S.state?.status === 'error' || S.state?.status === 'needs-connect' ? `<p class="warn-note">${esc(S.state.message)} <button class="link" type="button" data-action="strava-settings">Strava Settings</button></p>` : ''}
+    <div class="row-actions run-actions">
+      <button class="btn small" type="button" data-action="strava-sync">↻ Sync Now</button>
+      <button class="btn small" type="button" data-action="strava-settings">Strava Settings</button>
+    </div>
+    <section class="stats big three">
+      <div><span class="label">${year} Miles</span><span class="value">${fmtMi(ty.miles)}</span><span class="sub">${ty.count} runs</span></div>
+      <div><span class="label">${year} Avg Pace</span><span class="value">${ty.pace ? running.fmtClock(ty.pace) : '—'}</span><span class="sub">per mile</span></div>
+      <div><span class="label">All-Time Miles</span><span class="value">${fmtMi(at.miles)}</span><span class="sub">${at.count} runs since ${S.runs[0].date.slice(0, 4)}</span></div>
+    </section>
+    ${progressPanel()}
+    ${racePanel()}
+    <section class="panel map-teaser" data-action="open-map" role="button" tabindex="0">
+      <div class="panel-head"><h2>🗺️ Heat Map</h2><span class="link">Open →</span></div>
+      <p class="sub">${at.count} runs in ${placesCount} area${placesCount === 1 ? '' : 's'}. See every street you've run.</p>
+    </section>
+    <section class="panel">
+      <h2>🏃 Runs</h2>
+      <ul class="runs">${recent.map(runRow).join('')}</ul>
+      ${S.runs.length > recent.length ? `<button class="btn wide" type="button" data-action="more-runs">Show More (${S.runs.length - recent.length} older)</button>` : ''}
+    </section>`;
+}
+
+const hasStravaSetup = () => strava.hasCredentials();
+
+function runDetailView(r) {
+  const pace = running.paceSecPerMile(r);
+  const mpb = running.metersPerBeat(r);
+  const cell = (label, value, sub = '') => `<div><span class="label">${label}</span><span class="value">${value}</span>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`;
+  const efforts = running.EFFORTS.filter(([k]) => r.efforts?.[k]);
+  const effortRows = efforts
+    .map(([k, label, meters]) => {
+      const secs = r.efforts[k];
+      const a = linkedActivity(k);
+      const t = a?.attempts.find((x) => x.strava?.id === r.id);
+      const action = !a
+        ? ''
+        : t
+          ? `<span class="badge">${t.strava.auto ? 'Counted as a Best' : 'Logged'}</span>`
+          : `<button class="btn small" type="button" data-action="log-effort" data-id="${r.id}" data-effort="${esc(k)}">＋ Log to ${esc(a.name)}</button>`;
+      return `<li><strong>${esc(label)}</strong><span>${running.fmtClock(secs)}</span><span class="sub">${running.fmtClock(secs / (meters / running.METERS_PER_MILE))}/mi</span>${action}</li>`;
+    })
+    .join('');
+  return `<nav class="crumbs"><a href="#/running">← Running</a></nav>
+    <header class="detail-head"><div>
+      <h1>${esc(r.name)}</h1>
+      <p class="sub">${fmtDate(r.date)} · ${esc(new Date(`${r.start}`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))} · ${esc(r.type === 'TrailRun' ? 'Trail Run' : r.type === 'VirtualRun' ? 'Virtual Run' : 'Run')}${r.trainer ? ' · Treadmill' : ''}</p>
+    </div>
+    <div class="row-actions"><a class="btn" href="https://www.strava.com/activities/${r.id}" target="_blank" rel="noopener">View on Strava</a></div></header>
+    <section class="stats big run-stats">
+      ${cell('Distance', `${running.miles(r).toFixed(2)}<small class="unit"> mi</small>`)}
+      ${cell('Moving Time', running.fmtClock(r.moving), r.elapsed > r.moving + 60 ? `${running.fmtClock(r.elapsed)} total` : '')}
+      ${cell('Pace', pace ? running.fmtClock(pace) : '—', 'per mile')}
+      ${cell('Avg Heart Rate', r.hr ? Math.round(r.hr) : '—', r.maxHr ? `max ${Math.round(r.maxHr)}` : 'bpm')}
+      ${cell('Elevation', `${Math.round(r.elevation * 3.28084)}<small class="unit"> ft</small>`)}
+      ${cell('Efficiency', mpb ? mpb.toFixed(2) : '—', 'm per heartbeat')}
+    </section>
+    ${strava.routeFor(r) ? '<section class="panel"><div id="runmap" class="runmap small"></div></section>' : ''}
+    <section class="panel"><h2>⏱️ Fastest Stretches</h2>
+      ${efforts.length ? `<ul class="effort-list">${effortRows}</ul><p class="sub tiny">Strava's fastest time for each distance within this run. Ones linked to a Best can be logged as an attempt.</p>` : `<p class="sub">${r.manual ? 'Entered by hand on Strava, so it has no split times.' : r.detailed ? 'No split times for this run.' : 'Split times arrive with the next sync.'}</p>`}
+    </section>`;
+}
+
+function mapView() {
+  const years = [...new Set(S.runs.map((r) => r.date.slice(0, 4)))].sort().reverse();
+  const yr = years.includes(state.mapYear) ? state.mapYear : 'all';
+  const shown = S.runs.filter((r) => yr === 'all' || r.date.startsWith(yr));
+  const areas = running.places(shown).slice(0, 15);
+  const names = readJSON('pbt.placeNames', {});
+  return `${tabsView('running')}
+    <nav class="crumbs"><a href="#/running">← Running</a></nav>
+    <div class="chips">${chip('map-year', 'value', 'all', yr, 'All Years')}${years.map((y) => chip('map-year', 'value', y, yr, y)).join('')}</div>
+    <div id="runmap" class="runmap"></div>
+    <p class="sub tiny">${shown.length} runs · ${fmtMi(running.totals(shown).miles)} mi. Brighter lines are streets you've run more often. Tap a line to open that run.</p>
+    <section class="panel"><h2>📍 Where You've Run</h2>
+      <ul class="places">${areas
+        .map(
+          (p) =>
+            `<li data-action="map-place" data-lat="${p.lat}" data-lng="${p.lng}" data-key="${esc(p.key)}"><strong data-place-name="${esc(p.key)}">${esc(names[p.key] ?? `${p.lat.toFixed(2)}, ${p.lng.toFixed(2)}`)}</strong><span class="sub">${p.count} run${p.count === 1 ? '' : 's'} · ${fmtMi(p.miles)} mi · ${core.yearOf(p.first) === core.yearOf(p.last) ? core.yearOf(p.first) : `${core.yearOf(p.first)}–${core.yearOf(p.last)}`}</span></li>`,
+        )
+        .join('')}</ul>
+    </section>`;
+}
+
+// ---------- maps (Leaflet, loaded only when a map is shown) ----------
+
+let leafletReady = null;
+function loadLeaflet() {
+  if (!leafletReady) {
+    leafletReady = new Promise((resolve, reject) => {
+      const css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = 'vendor/leaflet/leaflet.css';
+      document.head.append(css);
+      const js = document.createElement('script');
+      js.src = 'vendor/leaflet/leaflet.js';
+      js.onload = () => resolve(window.L);
+      js.onerror = () => {
+        leafletReady = null;
+        reject(new Error('The map could not load.'));
+      };
+      document.head.append(js);
+    });
+  }
+  return leafletReady;
+}
+
+let activeMap = null;
+async function mountMap(route) {
+  const el = document.getElementById('runmap');
+  if (activeMap) {
+    activeMap.remove();
+    activeMap = null;
+  }
+  if (!el) return;
+  let L;
+  try {
+    L = await loadLeaflet();
+  } catch (err) {
+    el.innerHTML = `<p class="sub">${esc(err.message)}</p>`;
+    return;
+  }
+  if (!el.isConnected) return;
+  const map = L.map(el, { preferCanvas: true, zoomControl: true, attributionControl: true });
+  activeMap = map;
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19,
+    subdomains: 'abcd',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+  }).addTo(map);
+  const renderer = L.canvas({ padding: 0.5 });
+  if (route.name === 'run') {
+    const r = strava.runById(route.id);
+    const line = L.polyline(running.decodePolyline(strava.routeFor(r)), { renderer, color: '#f0985a', weight: 4, opacity: 0.95 }).addTo(map);
+    map.fitBounds(line.getBounds(), { padding: [20, 20], animate: false });
+    return;
+  }
+  const yr = state.mapYear;
+  const list = strava.allRoutes((r) => yr === 'all' || r.date.startsWith(yr));
+  let bounds = null;
+  for (const { run, poly } of list) {
+    const line = L.polyline(running.decodePolyline(poly), { renderer, color: '#ff7a45', weight: 2.5, opacity: 0.3, interactive: true });
+    line.on('click', (e) => {
+      L.popup()
+        .setLatLng(e.latlng)
+        .setContent(`<a href="#/run/${run.id}"><strong>${esc(run.name)}</strong></a><br>${fmtDate(run.date)} · ${running.miles(run).toFixed(1)} mi`)
+        .openOn(map);
+    });
+    line.addTo(map);
+  }
+  if (state.mapCenter) map.setView(state.mapCenter.center, state.mapCenter.zoom, { animate: false });
+  else {
+    // Start on the area with the most runs rather than fitting the whole world.
+    const top = running.places(list.map((x) => x.run))[0];
+    if (top) {
+      const ids = new Set(top.runs);
+      for (const { run, poly } of list) {
+        if (!ids.has(run.id)) continue;
+        const b = L.latLngBounds(running.decodePolyline(poly));
+        bounds = bounds ? bounds.extend(b) : b;
+      }
+    }
+    if (bounds) map.fitBounds(bounds, { padding: [16, 16], animate: false });
+    else map.setView([39.5, -98.35], 4, { animate: false });
+  }
+  map.on('moveend', () => {
+    state.mapCenter = { center: map.getCenter(), zoom: map.getZoom() };
+  });
+  nameplaces();
+}
+
+// Names the areas on the map ("Boise, Idaho") using OpenStreetMap, one at a time, and remembers them.
+let naming = false;
+async function nameplaces() {
+  if (naming) return;
+  naming = true;
+  try {
+    const names = readJSON('pbt.placeNames', {});
+    for (const el of document.querySelectorAll('[data-place-name]')) {
+      const key = el.dataset.placeName;
+      if (names[key]) continue;
+      const li = el.closest('[data-lat]');
+      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${li.dataset.lat}&lon=${li.dataset.lng}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) break;
+      const j = await res.json();
+      const ad = j.address ?? {};
+      const place = ad.city || ad.town || ad.village || ad.hamlet || ad.county || ad.state_district;
+      const region = ad.state || ad.country;
+      names[key] = [place, region].filter(Boolean).join(', ') || j.display_name || key;
+      writeJSON('pbt.placeNames', names);
+      if (el.isConnected) el.textContent = names[key];
+      await new Promise((r) => setTimeout(r, 1200)); // OpenStreetMap asks for no more than one lookup per second
+    }
+  } catch {
+    /* names are a nicety; coordinates stay */
+  } finally {
+    naming = false;
+  }
+}
+
+// ---------- Strava settings ----------
+
+const LINK_EFFORTS = ['400m', '1 mile', '2 mile', '5K', '10K', 'Half-Marathon', 'Marathon'];
+
+function openStravaSettings() {
+  if (!isConfigured()) {
+    openSettings();
+    toast('Connect GitHub first. Strava runs are saved in the same private repository.');
+    return;
+  }
+  running.ensureLinks(state.data);
+  const c = S.connect ?? {};
+  const connected = strava.isConnected();
+  const links = state.data.strava.links;
+  const acts = state.data.activities.filter((a) => !a.archived);
+  const options = [['', 'Don’t Count'], ...acts.map((a) => [a.id, `${a.name}${running.canLink(a) ? '' : ' (not a time)'}`])];
+  openDialog(
+    'Strava',
+    [
+      { type: 'section', title: connected ? `Connected${S.state?.athlete?.firstname ? ` as ${S.state.athlete.firstname} ${S.state.athlete.lastname ?? ''}` : ''}` : '1 · Your Strava API App', note: connected ? stravaStatusText() : `At strava.com/settings/api, create an app (any name and website). Set its Authorization Callback Domain to ${location.host}. Then copy its Client ID and Client Secret here. They are saved in your private data repository, so all your devices can use them.` },
+      { name: 'clientId', label: 'Client ID', required: true, value: c.clientId ?? '', placeholder: '123456', autocomplete: 'off' },
+      { name: 'clientSecret', type: 'password', label: 'Client Secret', value: '', placeholder: c.clientSecret ? 'Saved. Leave blank to keep it.' : 'From the same Strava page', hint: 'Access is read-only: the app can see your activities but cannot change anything on Strava.' },
+      { type: 'section', title: connected ? 'Count Strava Times Toward' : '2 · Count Strava Times Toward', note: 'For each distance, Strava finds your fastest stretch inside every run. Pick which Best it counts toward. A run becomes an attempt on its own only when it is your best of the year so far (so the first one each year counts). Log any other run from its page.' },
+      ...LINK_EFFORTS.map((k) => ({ name: `link_${k}`, type: 'select', label: running.effortLabel(k), value: links[k] ?? '', options })),
+    ],
+    {
+      submitLabel: connected ? 'Save' : 'Save and Connect Strava',
+      secondary: connected ? { label: 'Disconnect Strava', onClick: confirmStravaDisconnect } : null,
+      onSubmit: (raw) => {
+        const clientId = String(raw.clientId ?? '').trim();
+        const clientSecret = String(raw.clientSecret ?? '').trim() || c.clientSecret || '';
+        if (!/^\d+$/.test(clientId)) return 'The Client ID is a number, shown on your Strava API page.';
+        if (!clientSecret) return 'Enter the Client Secret from your Strava API page.';
+        for (const k of LINK_EFFORTS) {
+          const id = raw[`link_${k}`];
+          const a = id && core.findActivity(state.data, id);
+          if (a && !running.canLink(a)) return `${a.name} already has attempts that are not times, so Strava times can’t go there.`;
+          const other = LINK_EFFORTS.find((o) => o !== k && id && raw[`link_${o}`] === id);
+          if (other) return `${a.name} is picked for both ${running.effortLabel(k)} and ${running.effortLabel(other)}. Pick one.`;
+        }
+        commit((d) => {
+          running.stravaSettings(d);
+          for (const k of LINK_EFFORTS) {
+            const id = raw[`link_${k}`] || null;
+            if (d.strava.links[k] === id) continue;
+            const old = d.strava.links[k] && core.findActivity(d, d.strava.links[k]);
+            if (old) {
+              old.attempts = old.attempts.filter((t) => !(t.strava?.auto && t.strava.effort === k));
+              core.refreshFlags(old);
+            }
+            d.strava.links[k] = id;
+            const a = id && core.findActivity(d, id);
+            if (a) running.prepareForLink(a);
+          }
+          running.syncAutoAttempts(d, S.runs);
+        });
+        const changed = clientId !== c.clientId || clientSecret !== c.clientSecret;
+        if (!connected || changed) {
+          strava.beginConnect(clientId, clientSecret);
+          return null;
+        }
+        toast('Strava settings saved ✓');
+        return null;
+      },
+    },
+  );
+}
+
+function confirmStravaDisconnect() {
+  openDialog('Disconnect Strava?', [], {
+    message: 'New runs stop coming in. Runs already imported, and attempts made from them, are kept. You can connect again any time.',
+    submitLabel: 'Disconnect',
+    onSubmit: async () => {
+      try {
+        await strava.disconnect(state.config);
+      } catch (err) {
+        return err.message;
+      }
+      toast('Disconnecting. It takes effect at the next sync, in about a minute.');
+      setTimeout(() => stravaRefresh({ force: true }), 75000);
+      return null;
+    },
+  });
+}
+
+// ---------- Strava sync from the app ----------
+
+const REQUEST_KEY = 'pbt.stravaRequested';
+let stravaBusy = false;
+
+// Brings the latest Strava files down from GitHub, then lines up automatic bests.
+async function stravaRefresh({ force = false } = {}) {
+  if (!state.started || !isConfigured() || stravaBusy || !navigator.onLine) return;
+  if (!force && Date.now() - S.checkedAt < 90000) return;
+  stravaBusy = true;
+  try {
+    const res = await strava.refresh(state.config);
+    if (res.runsChanged || !state.stravaApplied) applyStravaRuns();
+    const r = parseRoute().name;
+    if ((res.runsChanged || res.stateChanged || res.routesChanged) && ['running', 'runmap', 'run'].includes(r)) render();
+    maybeRequestSync();
+  } catch (err) {
+    if (['running', 'runmap'].includes(parseRoute().name)) toast(`Strava: ${err.message}`);
+  } finally {
+    stravaBusy = false;
+  }
+}
+
+function applyStravaRuns() {
+  state.stravaApplied = true;
+  if (!S.runs.length) return;
+  const trial = running.syncAutoAttempts(structuredClone(state.data), S.runs);
+  if (!trial.changed) return;
+  let added = [];
+  commit((d) => {
+    added = running.syncAutoAttempts(d, S.runs).added;
+  });
+  // Celebrate a best from a run in the last few days (not the whole history arriving at once).
+  const recent = added.filter((x) => x.attempt.date >= core.addDaysISO(core.todayISO(), -3));
+  const last = recent.sort((p, q) => (p.attempt.date < q.attempt.date ? -1 : 1)).at(-1);
+  if (last) {
+    const a = core.findActivity(state.data, last.activity.id);
+    const t = a && core.findAttempt(a, last.attempt.id);
+    if (t) {
+      const pb = core.personalBest(a)?.attemptId === t.id;
+      celebrate(`🔥 New ${pb ? 'Personal Best' : `${core.yearOf(t.date)} Best`} on ${a.name} from Strava: ${fmtValue(t.result, a.unit)}`);
+    }
+  } else if (added.length > 5) {
+    toast(`Strava: ${added.length} past bests added to your Mile, 5K and 10K history.`);
+  }
+}
+
+// Opening the app asks for a sync when the last one is over an hour old, so new runs show up soon.
+function maybeRequestSync(force = false) {
+  if (!strava.isConnected()) return false;
+  const last = Date.parse(S.state?.lastRunAt ?? 0) || 0;
+  const asked = Number(localStorage.getItem(REQUEST_KEY) || 0);
+  if (!force && (Date.now() - last < 3600000 || Date.now() - asked < 1800000)) return false;
+  localStorage.setItem(REQUEST_KEY, String(Date.now()));
+  strava
+    .requestSync(state.config)
+    .then(() => {
+      for (const wait of [70000, 150000, 300000]) setTimeout(() => stravaRefresh({ force: true }), wait);
+    })
+    .catch(() => {});
+  return true;
+}
+
+// After coming back from Strava's approval page, watch for the first sync to finish.
+function watchFirstSync() {
+  let tries = 0;
+  const tick = async () => {
+    tries += 1;
+    await stravaRefresh({ force: true });
+    if (S.state?.connected && S.runs.length) {
+      toast(`Strava connected ✓ ${S.runs.length} runs found. Details keep importing in the background.`);
+      return;
+    }
+    if (S.state?.status === 'error') return;
+    if (tries < 15) setTimeout(tick, 20000);
+  };
+  setTimeout(tick, 20000);
+}
+
 // ---------- routing and rendering ----------
 
 function parseRoute() {
@@ -1296,6 +1916,10 @@ function parseRoute() {
   const exDetail = hash.match(/^#\/exercise\/([\w-]+)$/);
   if (exDetail) return { name: 'exercise', id: exDetail[1] };
   if (hash === '#/exercises') return { name: 'exercises' };
+  if (hash === '#/running') return { name: 'running' };
+  if (hash === '#/running/map') return { name: 'runmap' };
+  const runDetail = hash.match(/^#\/run\/(\d+)$/);
+  if (runDetail) return { name: 'run', id: runDetail[1] };
   const review = hash.match(/^#\/review(?:\/(\d{4}))?$/);
   if (review) return { name: 'review', year: review[1] ? Number(review[1]) : core.currentYear() };
   if (hash === '#/records') return { name: 'records' };
@@ -1307,6 +1931,10 @@ function parseRoute() {
 function render() {
   if (!state.started) return;
   const route = parseRoute();
+  // Keep a map in place (zoom and position) unless what it shows has changed.
+  const mapKey = ['runmap', 'run'].includes(route.name) ? `${location.hash}|${state.mapYear}|${S.runs.length}|${Object.values(S.shas).join()}` : null;
+  if (mapKey && mapKey === state.mapKey && activeMap) return;
+  state.mapKey = mapKey;
   let html;
   let title = 'Personal Bests';
 
@@ -1329,6 +1957,20 @@ function render() {
   } else if (route.name === 'exercises') {
     html = exercisesView();
     title = 'Exercises · Personal Bests';
+  } else if (route.name === 'running') {
+    html = runningView();
+    title = 'Running · Personal Bests';
+  } else if (route.name === 'runmap') {
+    html = mapView();
+    title = 'Heat Map · Personal Bests';
+  } else if (route.name === 'run') {
+    const r = strava.runById(route.id);
+    if (!r) {
+      location.hash = '#/running';
+      return;
+    }
+    html = runDetailView(r);
+    title = `${r.name} · Personal Bests`;
   } else if (route.name === 'review') {
     html = reviewView(route.year);
     title = `${route.year} In Review · Personal Bests`;
@@ -1345,8 +1987,13 @@ function render() {
     html = dashboardView();
   }
 
+  if (activeMap) {
+    activeMap.remove();
+    activeMap = null;
+  }
   view.innerHTML = html;
   document.title = title;
+  if (route.name === 'runmap' || route.name === 'run') mountMap(route);
   if (route.name === 'exercises') {
     addBtn.textContent = '＋';
     addBtn.setAttribute('aria-label', 'New Exercise');
@@ -1906,6 +2553,7 @@ function openAttemptDialog(activityId, attemptId = null) {
           const act = core.findActivity(d, activityId);
           if (t) {
             core.updateAttempt(act, attemptId, value);
+            running.pinAttempt(core.findAttempt(act, attemptId));
             return null;
           }
           return core.addAttempt(act, value);
@@ -2149,11 +2797,20 @@ function deleteActivity(id) {
 }
 
 function deleteAttempt(activityId, attemptId) {
-  const removed = commit((d) => core.removeById(core.findActivity(d, activityId).attempts, attemptId));
+  const removed = commit((d) => {
+    const act = core.findActivity(d, activityId);
+    running.dismissAttempt(act, core.findAttempt(act, attemptId)); // a deleted Strava attempt doesn't come back on its own
+    return core.removeById(act.attempts, attemptId);
+  });
   if (!removed) return;
   toast('Attempt deleted', {
     action: 'Undo',
-    onAction: () => commit((d) => core.insertAt(core.findActivity(d, activityId).attempts, removed.item, removed.index)),
+    onAction: () =>
+      commit((d) => {
+        const act = core.findActivity(d, activityId);
+        running.undismissAttempt(act, removed.item);
+        core.insertAt(act.attempts, removed.item, removed.index);
+      }),
   });
 }
 
@@ -2525,6 +3182,58 @@ function onViewClick(e) {
     case 'delete-all-ideas':
       confirmDeleteAllIdeas();
       break;
+    case 'strava-settings':
+      openStravaSettings();
+      break;
+    case 'strava-sync':
+      if (!maybeRequestSync(true)) toast('Connect Strava first.');
+      else toast('Sync started. New runs show up in a minute or two.');
+      break;
+    case 'run-metric':
+      state.runMetric = el.dataset.value;
+      render();
+      break;
+    case 'run-range':
+      state.runRange = el.dataset.value;
+      render();
+      break;
+    case 'run-band':
+      state.runBand = el.dataset.value;
+      render();
+      break;
+    case 'race-effort':
+      state.raceEffort = el.dataset.value;
+      render();
+      break;
+    case 'more-runs':
+      state.runListLimit += 50;
+      render();
+      break;
+    case 'open-run':
+      location.hash = `#/run/${id}`;
+      break;
+    case 'open-map':
+      location.hash = '#/running/map';
+      break;
+    case 'map-year':
+      state.mapYear = el.dataset.value;
+      state.mapCenter = null;
+      render();
+      break;
+    case 'map-place':
+      activeMap?.setView([Number(el.dataset.lat), Number(el.dataset.lng)], 12);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      break;
+    case 'log-effort': {
+      const r = strava.runById(id);
+      const effort = el.dataset.effort;
+      const a = linkedActivity(effort);
+      if (!r || !a) break;
+      const result = commit((d) => running.logEffort(d, a.id, r, effort));
+      if (result?.events && Object.keys(result.events).length) afterAttempt(a, result);
+      else toast(`Logged to ${a.name} ✓`);
+      break;
+    }
   }
 }
 
@@ -2760,6 +3469,10 @@ $('#menu-settings').addEventListener('click', () => {
   menuEl.close();
   openSettings();
 });
+$('#menu-strava').addEventListener('click', () => {
+  menuEl.close();
+  openStravaSettings();
+});
 $('#menu-lock').addEventListener('click', () => {
   lockNow();
   location.reload();
@@ -2786,7 +3499,7 @@ window.addEventListener('offline', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) flush();
-  else pull();
+  else Promise.resolve(pull()).finally(() => stravaRefresh());
 });
 window.addEventListener('pagehide', () => {
   flush();
@@ -2812,13 +3525,28 @@ if ('serviceWorker' in navigator) {
 }
 
 // Start the app once the code screen is passed (a device that entered the code stays unlocked for 7 days).
-function start() {
+async function start() {
   state.started = true;
+  await strava.loadLocal().catch(() => {});
   if (!handleQuickRoute()) render();
   setStatus(isConfigured() ? 'syncing' : 'local');
   const pulled = pull();
   checkWhatsNew();
   Promise.resolve(pulled).catch(() => {}).finally(checkWeekly);
+  // Back from Strava's approval page?
+  strava
+    .finishConnect(isConfigured() ? state.config : null)
+    .then((res) => {
+      if (!res) return;
+      if (res.error) toast(res.error);
+      else {
+        toast(res.privateIncluded ? 'Strava approved ✓ Your runs are on the way.' : 'Strava approved ✓ (private activities were not included).');
+        watchFirstSync();
+      }
+      render();
+    })
+    .catch((err) => toast(`Strava: ${err.message}`))
+    .finally(() => Promise.resolve(pulled).finally(() => stravaRefresh({ force: true })));
 }
 
 if (isUnlocked()) start();

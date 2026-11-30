@@ -681,3 +681,42 @@ body.reordering { -webkit-user-select: none; user-select: none; cursor: grabbing
 .yr-facts { color: var(--muted); font-size: 0.9rem; }
 .yr-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .yr-list a { color: inherit; text-decoration: none; }
+
+/* running (Strava) */
+.tabs { grid-template-columns: 1fr 1fr auto 1fr; width: min(460px, calc(100vw - 24px)); }
+.tab { padding-left: 6px; padding-right: 6px; }
+.run-actions { margin: 4px 0 0; }
+.sub.tiny { font-size: 0.78rem; margin-top: 6px; }
+.panel .chips + .chips { margin-top: 6px; }
+.panel > .chips { margin-bottom: 4px; }
+.runchart { margin-top: 8px; }
+.runchart .grid.faint { stroke-opacity: 0.45; }
+.runchart .axis.hint { fill: var(--muted); font-size: 17px; }
+.runchart .rdot { opacity: 0.78; stroke: var(--bg); stroke-width: 1; cursor: pointer; }
+.runchart .rdot.hot { opacity: 1; stroke: #fff3e8; stroke-width: 1.5; }
+.runchart .fitline { stroke: var(--text); stroke-width: 3; stroke-linecap: round; opacity: 0.85; }
+.runchart .projline { stroke: var(--warn); stroke-width: 3; stroke-dasharray: 9 7; stroke-linecap: round; }
+.runchart .projdot { fill: var(--bg); stroke: var(--warn); stroke-width: 3; }
+.run-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.run-stats .value { font-size: 1.35rem; }
+.run-stats .label { font-size: 0.7rem; }
+.runs, .places, .effort-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.run-row, .places li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.run-row > div:first-child, .places li { min-width: 0; }
+.run-row strong, .places strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.places li { display: grid; justify-content: stretch; gap: 0; }
+.run-nums { text-align: right; flex: 0 0 auto; }
+.run-nums span { display: block; }
+.effort-list li { display: grid; grid-template-columns: 88px 70px 1fr auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.effort-list .btn.small, .effort-list .badge { justify-self: end; }
+.runmap { height: min(62vh, 560px); border-radius: 16px; overflow: hidden; border: 1px solid var(--line); margin: 10px 0 6px; background: #111316; }
+.runmap.small { height: 260px; margin: 0; }
+.runmap .leaflet-popup-content a { color: #b5541f; }
+.map-teaser { cursor: pointer; }
+.badge.strava { text-decoration: none; color: #fc6a2a; background: rgba(252, 106, 42, 0.14); }
+.welcome-run { text-align: center; padding: 24px 18px; }
+.welcome-run .btn { margin-top: 10px; }
+@media (max-width: 420px) {
+  .effort-list li { grid-template-columns: 70px 62px 1fr; }
+  .effort-list li > :last-child:not(.sub) { grid-column: 1 / -1; justify-self: start; }
+}

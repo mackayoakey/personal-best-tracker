@@ -1,6 +1,19 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V21',
+    date: '2026-11-29',
+    title: 'Strava runs, trends and a heat map',
+    changes: [
+      'New Running tab. Connect Strava once (☰ → Strava) and every run comes in, back to your first, with new runs arriving on their own.',
+      'Am I Improving?: a chart of every run by pace, efficiency (distance per heartbeat), heart rate or distance, with a trend line, how much you are changing per month, and where you are headed in six months.',
+      'Mile, 5K and 10K: Strava finds your fastest stretch of each distance inside every run, even a mile inside a 2.5 mile run. A run becomes an attempt on its own only when it is your best of the year so far. Log any other run from its page.',
+      'Heat map of everywhere you have run, by year, with a list of the places.',
+      'Deleting a Strava attempt keeps it from coming back. Editing one keeps it as yours.',
+      'Offline support is back (the app opens without a connection again).',
+    ],
+  },
+  {
     number: 'V20',
     date: '2026-11-20',
     title: 'Year in Review and quick log',
