@@ -861,3 +861,9 @@ main { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
 /* overflow-x: hidden made the page its own scroll box, so the top bar and tabs could not stay pinned. clip blocks sideways scrolling without that. */
 html, body { overflow-x: clip; }
 .finder-box input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+
+/* V24: new logs show the date as one line, "Today · Change" */
+.date-today { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 42px; padding: 0 2px; color: var(--text); }
+.date-today .sub { margin-left: 4px; }
+.date-today.picking { display: grid; justify-content: stretch; }
+.date-today input { width: 100%; }

@@ -775,7 +775,7 @@ function detailView(a) {
       <h2>＋ Log an Attempt</h2>
       <form class="attempt-form" data-form="attempt-new" data-id="${a.id}">
         <label>Result${a.unit ? ` (${esc(a.unit)})` : ''}${valueInputHTML('result', a.unit, '', true)}${core.isTimeUnit(a.unit) ? `<small>${esc(core.timeHelp(a.unit))}</small>` : ''}</label>
-        <label>Date<input type="date" name="date" required value="${today}"></label>
+        ${todayDateHTML()}
         <label>Notes<textarea name="notes" rows="2" placeholder="Optional"></textarea></label>
         <details class="wide tags-details"><summary>Add Tags</summary>${tagsFieldHTML([])}</details>
         <button class="btn primary wide" type="submit">Log Attempt</button>
@@ -2067,6 +2067,12 @@ function render() {
 
 // ---------- dialogs ----------
 
+// New logs default to today. The date shows as one line ("Today · Change") instead of a box to fill in.
+// The hidden date is refreshed to the real today when the form is saved, so a form left open overnight still logs today.
+function todayDateHTML(name = 'date') {
+  return `<div class="date-today" data-date-today><span class="date-today-label">📅 <strong>Today</strong> <span class="sub">${fmtDate(core.todayISO())}</span></span><button type="button" class="link" data-date-change>Change</button><input type="date" name="${name}" required value="${core.todayISO()}" data-auto-today hidden aria-label="Date"></div>`;
+}
+
 function fieldHTML(f) {
   const html = fieldInner(f);
   return f.when ? `<div class="when" data-when="${f.when}">${html}</div>` : html;
@@ -2104,6 +2110,7 @@ function applyUnitHints(form) {
 }
 
 function fieldInner(f) {
+  if (f.type === 'date' && f.today) return todayDateHTML(f.name);
   if (f.type === 'tags') return tagsFieldHTML(f.value ?? []);
   if (f.type === 'action') return `<button type="button" class="btn small" data-field-action="${f.id}">${esc(f.label)}</button>`;
   if (f.type === 'value') {
@@ -2121,9 +2128,9 @@ function fieldInner(f) {
     return `<div class="sets" data-sets>
       <div class="sets-head"><span>Set</span><span>${f.assisted ? 'Assist' : 'Weight'} (${esc(f.unit)})</span><span>Reps</span><span></span></div>
       <div data-sets-list style="display:grid;gap:8px">${rows}</div>
-      ${f.assisted ? '' : `<div class="plate-bar" data-plate-bar data-unit="${esc(f.unit)}"><div class="plate-text" data-plate-text>Tap a weight to see the plates.</div></div>`}
+      ${f.assisted ? '' : `<div class="plate-bar" data-plate-bar data-unit="${esc(f.unit)}"${f.dumbbell ? ' data-dumbbell' : ''}><div class="plate-text" data-plate-text>${f.dumbbell ? 'Tap a weight to see each dumbbell.' : 'Tap a weight to see the plates.'}</div></div>`}
       <button type="button" class="btn small" data-add-set>＋ Add Set</button>
-      <small>${f.assisted ? 'Leave a set empty to use the weight from set 1. Enter 0 or clear set 1 for no assistance.' : 'Sets 2 and up use the weight from set 1 unless you type their own. Leave all empty for bodyweight.'}</small>
+      <small>${f.assisted ? 'Leave a set empty to use the set above it. Enter 0 or clear set 1 for no assistance.' : 'An empty weight or reps box uses the set above it, so changing set 2 carries on to set 3. Leave all weights empty for bodyweight.'}</small>
     </div>`;
   }
   if (f.type === 'section') {
@@ -2213,15 +2220,21 @@ function openDialog(title, fields, { submitLabel = 'Save', onSubmit, secondary, 
   if (plateBar) {
     let current = null;
     const showPlates = () => {
-      const w = Number(current?.value);
+      const w = Number(current?.value || current?.placeholder);
       const unit = plateBar.dataset.unit;
       const text = plateBar.querySelector('[data-plate-text]');
+      const db = plateBar.hasAttribute('data-dumbbell');
       if (!current) {
-        text.textContent = 'Tap a weight to see the plates.';
+        text.textContent = db ? 'Tap a weight to see each dumbbell.' : 'Tap a weight to see the plates.';
         return;
       }
       if (!(w > 0)) {
-        text.textContent = 'Enter a weight to see the plates.';
+        text.textContent = db ? 'Enter a weight to see each dumbbell.' : 'Enter a weight to see the plates.';
+        return;
+      }
+      // Dumbbells: the logged weight is both hands together, so each dumbbell is half.
+      if (db) {
+        text.textContent = `Each dumbbell: ${fmtNum(Math.round((w / 2) * 100) / 100)} ${unit} (${fmtNum(w)} ÷ 2)`;
         return;
       }
       const r = core.platesPerSide(w, unit);
@@ -2240,18 +2253,29 @@ function openDialog(title, fields, { submitLabel = 'Save', onSubmit, secondary, 
     });
   }
 
-  // Sets 2 and up show set 1's weight in grey while empty, and use it when saved. Typing a weight there overrides it.
+  // Sets 2 and up show the weight from the set above in grey while empty, and use it when saved.
+  // So changing set 2 carries on to set 3 and beyond. Typing a weight in a set overrides it.
   const syncWeightHints = () => {
     const weights = [...form.querySelectorAll('[data-sets-list] [name=weight]')];
     if (!weights.length) return;
-    const first = weights[0].value;
+    let carry = weights[0].value;
     weights.forEach((w, i) => {
-      if (i > 0) w.placeholder = first || '0';
+      if (i === 0) return;
+      w.placeholder = carry || '0';
+      if (w.value !== '') carry = w.value;
+    });
+    // Reps carry down the same way.
+    const reps = [...form.querySelectorAll('[data-sets-list] [name=reps]')];
+    let carryReps = reps[0]?.value ?? '';
+    reps.forEach((r, i) => {
+      if (i === 0) return;
+      r.placeholder = carryReps || 'reps';
+      if (r.value !== '') carryReps = r.value;
     });
   };
   syncWeightHints();
   form.addEventListener('input', (e) => {
-    if (e.target.matches('[data-sets-list] [name=weight]')) syncWeightHints();
+    if (e.target.matches('[data-sets-list] [name=weight], [data-sets-list] [name=reps]')) syncWeightHints();
   });
 
   form.addEventListener('click', (e) => {
@@ -2262,14 +2286,13 @@ function openDialog(title, fields, { submitLabel = 'Save', onSubmit, secondary, 
       const prev = rows[rows.length - 1];
       const tmp = document.createElement('div');
       tmp.innerHTML = setRowHTML(rows.length + 1, {
-        weight: prev?.querySelector('[name=weight]').value === rows[0]?.querySelector('[name=weight]').value ? '' : prev?.querySelector('[name=weight]').value,
-        reps: prev?.querySelector('[name=reps]').value,
+        weight: '', // follows the set above
+        reps: '', // follows the set above
       });
       const row = tmp.firstElementChild;
       list.append(row);
       syncWeightHints();
       row.querySelector('[name=reps]').focus();
-      row.querySelector('[name=reps]').select();
     } else if (e.target.closest('[data-remove-set]')) {
       const rows = list.querySelectorAll('.set-row');
       if (rows.length > 1) {
@@ -2598,7 +2621,7 @@ function openAttemptDialog(activityId, attemptId = null, { past = false } = {}) 
         required: true,
         value: core.inputText(t?.result, a.unit),
       },
-      { name: 'date', type: 'date', label: 'Date', required: true, value: t?.date ?? core.todayISO() },
+      { name: 'date', type: 'date', label: 'Date', required: true, value: t?.date ?? core.todayISO(), today: !t },
       { name: 'notes', type: 'textarea', label: 'Notes', value: t?.notes ?? '' },
       { type: 'tags', value: t?.tags ?? [] },
     ],
@@ -2733,15 +2756,21 @@ function openSessionDialog(exerciseId, sessionId = null) {
   const existing = sessionId ? e.sessions.find((s) => s.id === sessionId) : null;
   // A new session starts from the last one, so you only change what moved.
   const basis = existing ?? core.lastSession(e);
-  // Sets that match set 1's weight start empty, so they follow set 1 when it changes.
-  const sets = basis ? basis.sets.map((s, i) => ({ ...s, weight: i > 0 && s.weight === basis.sets[0].weight ? 0 : s.weight })) : [{}, {}, {}];
+  // Sets that match the set above start empty, so they follow it when it changes.
+  const sets = basis
+    ? basis.sets.map((s, i) => ({
+        ...s,
+        weight: i > 0 && s.weight === basis.sets[i - 1].weight ? 0 : s.weight,
+        reps: i > 0 && s.reps === basis.sets[i - 1].reps ? '' : s.reps,
+      }))
+    : [{}, {}, {}];
   const linked = !existing && e.linkedActivityId ? core.findActivity(state.data, e.linkedActivityId) : null;
   const canLink = linked && !e.assisted && !linked.archived && core.normalizeUnit(linked.unit) === e.unit;
   openDialog(
     existing ? `Edit Session · ${e.name}` : `Log Session · ${e.name}`,
     [
-      { name: 'date', type: 'date', label: 'Date', required: true, value: existing?.date ?? core.todayISO() },
-      { type: 'sets', value: sets, unit: e.unit, assisted: Boolean(e.assisted) },
+      { name: 'date', type: 'date', label: 'Date', required: true, value: existing?.date ?? core.todayISO(), today: !existing },
+      { type: 'sets', value: sets, unit: e.unit, assisted: Boolean(e.assisted), dumbbell: core.isDumbbell(e.name) },
       { name: 'notes', type: 'textarea', label: 'Notes', value: existing?.notes ?? '', rows: 2 },
       { type: 'tags', value: existing?.tags ?? [] },
       ...(canLink ? [{ name: 'alsoBest', type: 'checkbox', label: `Also log my heaviest set as an attempt for ${linked.name}`, value: true }] : []),
@@ -2755,8 +2784,12 @@ function openSessionDialog(exerciseId, sessionId = null) {
           weight: row.querySelector('[name=weight]').value,
           reps: row.querySelector('[name=reps]').value,
         }));
-        // An empty weight on set 2 and up means "same as set 1".
-        for (const r of rows.slice(1)) if (String(r.weight).trim() === '') r.weight = rows[0].weight;
+        // An empty weight on set 2 and up means "same as the set above" (so changing set 2 carries to set 3).
+        // Reps work the same way.
+        rows.forEach((r, i) => {
+          if (i > 0 && String(r.weight).trim() === '') r.weight = rows[i - 1].weight;
+          if (i > 0 && String(r.reps).trim() === '') r.reps = rows[i - 1].reps;
+        });
         const { error, value } = core.parseSessionInput({ date: raw.date, notes: raw.notes, sets: rows, tags: readTags(form) });
         if (error) return error;
         const outcome = commit((d) => {
@@ -3588,6 +3621,28 @@ dlg.addEventListener('cancel', (e) => {
   (dlg._attempt ?? closeDialog)();
 });
 
+// "Change" on a Today date line shows the date picker. On save, an untouched Today date is refreshed to the real today.
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-date-change]');
+  if (!btn) return;
+  const box = btn.closest('[data-date-today]');
+  const input = box.querySelector('input[type=date]');
+  input.removeAttribute('data-auto-today');
+  input.hidden = false;
+  box.classList.add('picking');
+  box.querySelector('.date-today-label').hidden = true;
+  btn.hidden = true;
+  input.focus();
+  input.showPicker?.();
+});
+document.addEventListener(
+  'submit',
+  (e) => {
+    e.target.querySelectorAll?.('input[data-auto-today]').forEach((el) => (el.value = core.todayISO()));
+  },
+  true,
+);
+
 window.addEventListener('hashchange', () => {
   if (handleQuickRoute()) return;
   state.tagFilter = '';
@@ -3610,11 +3665,29 @@ if ('serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   // A new version took over while the app was open: save, then reload so it runs the new code.
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloading) return;
+  // It waits while a form is open or you are typing, then reloads the moment that is done or the app goes to the background.
+  let updateWaiting = false;
+  const busy = () =>
+    Boolean(document.querySelector('dialog[open]')) ||
+    [...view.querySelectorAll('form input:not([type=date]):not([type=hidden]), form textarea')].some((el) => el.value.trim() !== '') ||
+    Boolean(document.activeElement?.matches?.('input, textarea, select'));
+  const reloadNow = () => {
+    if (reloading) return;
     reloading = true;
     Promise.resolve(flush()).finally(() => location.reload());
+  };
+  const tryUpdate = () => {
+    if (updateWaiting && (document.hidden || !busy())) reloadNow();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    updateWaiting = true;
+    tryUpdate();
   });
+  document.addEventListener('visibilitychange', tryUpdate);
+  document.addEventListener('close', tryUpdate, true); // a dialog closed
+  document.addEventListener('focusout', () => setTimeout(tryUpdate, 400));
+  document.addEventListener('submit', () => setTimeout(tryUpdate, 800), true);
   navigator.serviceWorker
     .register('sw.js')
     .then((reg) => {

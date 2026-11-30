@@ -797,6 +797,9 @@ export function suggestMilestones(activity) {
 
 // ---------- weights ----------
 
+// Dumbbell exercises (by name) show the weight per dumbbell instead of plates.
+export const isDumbbell = (name) => /dumb\s*bell|\bdb\b/i.test(String(name ?? ''));
+
 // Plates to load on each side of the bar, using the common plate sizes.
 export function platesPerSide(weight, unit) {
   const kg = normalizeUnit(unit) === 'kg';
