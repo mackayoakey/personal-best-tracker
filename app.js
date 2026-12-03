@@ -4,6 +4,7 @@ import * as gh from './github.js';
 import { VERSIONS } from './versions.js';
 import * as running from './running.js';
 import * as strava from './strava.js';
+import * as weight from './weight.js';
 import { isUnlocked, showLock, lockNow, unlockedUntil } from './lock.js';
 
 const CONFIG_KEY = 'pbt.config';
@@ -55,6 +56,8 @@ const state = {
   runBand: 'all', // distance filter
   raceEffort: '5K',
   runListLimit: 15,
+  weightRange: '90', // Weight chart: 30, 90, 365, all
+  weightListLimit: 10,
   mapYear: 'all',
   mapCenter: null, // keeps the heat map where you left it
   stravaApplied: false,
@@ -352,6 +355,7 @@ function tabsView(active) {
     ${tab('bests', '#/', '🏆', 'Bests')}
     ${tab('running', '#/running', running.SPORTS[curSport()].icon.slice(0, 2), curSport() === 'ride' ? 'Cycling' : 'Running')}
     ${tab('exercises', '#/exercises', '🏋️', 'Exercises')}
+    ${tab('weight', '#/weight', '⚖️', 'Weight')}
   </nav>`;
 }
 
@@ -2030,6 +2034,7 @@ function parseRoute() {
   const exDetail = hash.match(/^#\/exercise\/([\w-]+)$/);
   if (exDetail) return { name: 'exercise', id: exDetail[1] };
   if (hash === '#/exercises') return { name: 'exercises' };
+  if (hash === '#/weight') return { name: 'weight' };
   if (hash === '#/running') return { name: 'running' };
   if (hash === '#/running/map') return { name: 'runmap' };
   const runDetail = hash.match(/^#\/run\/(\d+)$/);
@@ -2068,6 +2073,9 @@ function render() {
     }
     html = exerciseDetailView(e);
     title = `${e.name} · Personal Bests`;
+  } else if (route.name === 'weight') {
+    html = weightView();
+    title = 'Weight · Personal Bests';
   } else if (route.name === 'exercises') {
     html = exercisesView();
     title = 'Exercises · Personal Bests';
@@ -2110,9 +2118,312 @@ function render() {
   if (route.name === 'runmap' || route.name === 'run') mountMap(route);
   // One button for the thing you do most: log. It logs a session on Exercises and an attempt everywhere else.
   const onExercises = route.name === 'exercises' || route.name === 'exercise';
+  const onWeight = route.name === 'weight';
   addBtn.textContent = '＋ Log';
-  addBtn.setAttribute('aria-label', onExercises ? 'Log a session' : 'Log an attempt');
-  addBtn.hidden = onExercises ? !state.data.exercises.length : !state.data.activities.length;
+  addBtn.setAttribute('aria-label', onWeight ? 'Log weight' : onExercises ? 'Log a session' : 'Log an attempt');
+  addBtn.hidden = onWeight ? false : onExercises ? !state.data.exercises.length : !state.data.activities.length;
+}
+
+// ---------- weight ----------
+
+// The weight section of the data, cleaned up. Inside commit() pass the draft data so changes land on it.
+function W(d = state.data) {
+  d.weight = weight.normalizeWeight(d.weight);
+  return d.weight;
+}
+const fmtW = (v, unit) => `${(Math.round(v * 10) / 10).toFixed(1)} ${unit}`;
+const fmtDelta = (v, unit) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(Math.round(v * 10) / 10).toFixed(1)} ${unit}`;
+const WEIGHT_RANGES = [
+  ['30', '30 Days'],
+  ['90', '90 Days'],
+  ['365', '1 Year'],
+  ['all', 'All'],
+];
+
+function weightChart(series, w, status) {
+  const range = state.weightRange;
+  const today = core.todayISO();
+  const from = range === 'all' ? -Infinity : core.dayNumber(today) - Number(range);
+  const pts = series.filter((p) => p.x >= from);
+  if (pts.length < 2) return '<p class="sub">Log at least two weigh-ins to see a chart.</p>';
+  const goal = w.goal;
+  const W_ = 640;
+  const H = 330;
+  const L = 82;
+  const R = 26;
+  const T = 30;
+  const B = 46;
+  let xMin = pts[0].x;
+  let xMax = Math.max(pts.at(-1).x, core.dayNumber(today));
+  // Show the road ahead: to the goal date or the projected date, whichever comes first, at most 6 months out.
+  let projTo = null;
+  if (status?.projectedDate && status.state !== 'reached') {
+    projTo = core.dayNumber(goal.date && goal.date < status.projectedDate ? goal.date : status.projectedDate);
+    projTo = Math.min(projTo, core.dayNumber(today) + 183);
+  }
+  const goalX = goal?.date && !goal.reachedOn ? core.dayNumber(goal.date) : null;
+  if (projTo) xMax = Math.max(xMax, projTo);
+  if (goalX && goalX - xMax < 183) xMax = Math.max(xMax, goalX);
+  if (xMin === xMax) xMin -= 1;
+  const ys = pts.flatMap((p) => [p.value, p.trend]);
+  if (goal) ys.push(goal.target);
+  let yMin = Math.min(...ys);
+  let yMax = Math.max(...ys);
+  const pad = (yMax - yMin) * 0.1 || 1;
+  yMin -= pad;
+  yMax += pad;
+  const sx = (x) => L + ((x - xMin) / (xMax - xMin)) * (W_ - L - R);
+  const sy = (y) => T + (1 - (y - yMin) / (yMax - yMin)) * (H - T - B);
+  const out = [];
+  for (let i = 0; i <= 4; i++) {
+    const v = yMin + ((yMax - yMin) * i) / 4;
+    out.push(`<line class="grid" x1="${L}" x2="${W_ - R}" y1="${sy(v)}" y2="${sy(v)}"/>`);
+    out.push(`<text class="axis" x="${L - 10}" y="${sy(v) + 6}" text-anchor="end">${v.toFixed(yMax - yMin < 8 ? 1 : 0)}</text>`);
+  }
+  const span = xMax - xMin;
+  const toISO = (x) => new Date(x * 86400000).toISOString().slice(0, 10);
+  const step = span > 540 ? 6 : span > 240 ? 3 : span > 120 ? 2 : 1;
+  let [y, m] = toISO(xMin).split('-').map(Number);
+  for (let i = 0; i < 60; i++) {
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    const x = core.dayNumber(`${y}-${String(m).padStart(2, '0')}-01`);
+    if (x > xMax) break;
+    if ((m - 1) % step) continue;
+    out.push(`<line class="grid faint" x1="${sx(x)}" x2="${sx(x)}" y1="${T}" y2="${H - B}"/>`);
+    out.push(`<text class="axis" x="${sx(x)}" y="${H - 16}" text-anchor="middle">${esc(new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'short', ...(m === 1 ? { year: '2-digit' } : {}) }))}</text>`);
+  }
+  if (goal) {
+    out.push(`<line class="goalline" x1="${L}" x2="${W_ - R}" y1="${sy(goal.target)}" y2="${sy(goal.target)}"/>`);
+    out.push(`<text class="ref goalref" x="${W_ - R - 4}" y="${sy(goal.target) - 10}" text-anchor="end">Goal ${goal.target}</text>`);
+    if (goalX && goalX <= xMax) out.push(`<line class="grid goaldate" x1="${sx(goalX)}" x2="${sx(goalX)}" y1="${T}" y2="${H - B}"/>`);
+  }
+  out.push(
+    pts
+      .map((p) => `<circle class="wdot" cx="${sx(p.x).toFixed(1)}" cy="${sy(p.value).toFixed(1)}" r="5" data-action="edit-weight" data-id="${p.id}"><title>${fmtDate(p.date)} · ${fmtW(p.value, w.unit)}</title></circle>`)
+      .join(''),
+  );
+  out.push(`<polyline class="wtrend" points="${pts.map((p) => `${sx(p.x).toFixed(1)},${sy(p.trend).toFixed(1)}`).join(' ')}"/>`);
+  if (projTo && status.rate != null) {
+    const last = pts.at(-1);
+    const endY = last.trend + status.rate * (projTo - last.x);
+    out.push(`<line class="projline" x1="${sx(last.x)}" y1="${sy(last.trend)}" x2="${sx(projTo)}" y2="${sy(endY)}"/>`);
+  }
+  return `<svg class="chart runchart" viewBox="0 0 ${W_} ${H}" role="img" aria-label="Weight over time with trend line${goal ? ' and goal' : ''}">${out.join('')}</svg>`;
+}
+
+function weightGoalPanel(w, status) {
+  const unit = w.unit;
+  if (!w.goal) {
+    return `<section class="panel">
+      <h2>🎯 Goal</h2>
+      <p class="sub">Set a target weight, and a date if you have one. You'll see how far you have to go and when you're on pace to get there.</p>
+      <button class="btn primary" type="button" data-action="weight-goal">Set a Goal</button>
+    </section>`;
+  }
+  const g = w.goal;
+  const perWeek = (v) => `${fmtDelta(v * 7, unit)}/week`;
+  const dir = weight.losing(g) ? 'lose' : 'gain';
+  let line = '';
+  let cls = '';
+  switch (status.state) {
+    case 'reached':
+      line = `🎉 Reached on ${fmtDate(g.reachedOn)}. Set a new goal to keep going.`;
+      cls = 'on-track';
+      break;
+    case 'on-pace':
+      line = g.date
+        ? `On pace. At ${perWeek(status.rate)} you'll reach ${g.target} around ${fmtDate(status.projectedDate)}, ${core.daysBetween(status.projectedDate, g.date)} days before ${fmtDate(g.date)}.`
+        : `At ${perWeek(status.rate)} you'll reach ${g.target} around ${fmtDate(status.projectedDate)}.`;
+      cls = 'on-track';
+      break;
+    case 'behind':
+      line = `Behind. You're trending ${perWeek(status.rate)}; making ${fmtDate(g.date)} takes ${fmtDelta(status.neededPerWeek, unit)}/week. At this pace you'd get there around ${fmtDate(status.projectedDate)}.`;
+      cls = 'off-track';
+      break;
+    case 'past-date':
+      line = `The goal date has passed. At ${perWeek(status.rate)} you'll reach ${g.target} around ${fmtDate(status.projectedDate)}. Edit the goal to set a new date.`;
+      cls = 'off-track';
+      break;
+    case 'wrong-way':
+      line = `Trending the wrong way: ${perWeek(status.rate)} over the last 4 weeks.${status.neededPerWeek ? ` Making ${fmtDate(g.date)} takes ${fmtDelta(status.neededPerWeek, unit)}/week.` : ''}`;
+      cls = 'off-track';
+      break;
+    case 'steady':
+      line = `Holding steady over the last 4 weeks.${status.neededPerWeek ? ` Making ${fmtDate(g.date)} takes ${fmtDelta(status.neededPerWeek, unit)}/week.` : ''}`;
+      break;
+    default:
+      line = `Keep logging. A projection needs at least 4 weigh-ins over 10 days in the last 4 weeks.${status.neededPerWeek ? ` Making ${fmtDate(g.date)} takes ${fmtDelta(status.neededPerWeek, unit)}/week.` : ''}`;
+  }
+  return `<section class="panel weight-goal">
+    <div class="panel-head"><h2>🎯 Goal: ${fmtW(g.target, unit)}${g.date ? ` by ${fmtDate(g.date)}` : ''}</h2></div>
+    <div class="goal-nums">
+      <span><strong>${status.state === 'reached' ? 'Done' : fmtW(status.toGo, unit)}</strong><small>${status.state === 'reached' ? 'goal reached' : `to ${dir}`}</small></span>
+      <span><strong>${Math.round(status.progress * 100)}%</strong><small>of the way from ${g.startValue}</small></span>
+      ${g.date && status.daysLeft > 0 && status.state !== 'reached' ? `<span><strong>${status.daysLeft}</strong><small>days left</small></span>` : ''}
+    </div>
+    <div class="progress"><span style="width:${(status.progress * 100).toFixed(1)}%"></span></div>
+    <p class="trend ${cls}">${esc(line)}</p>
+    <div class="row-actions">
+      ${status.state === 'reached' ? '<button class="btn primary small" type="button" data-action="weight-goal-new">Set a New Goal</button>' : ''}
+      <button class="btn small" type="button" data-action="weight-goal">Edit Goal</button>
+      <button class="btn small ghost" type="button" data-action="weight-goal-remove">Remove</button>
+    </div>
+  </section>`;
+}
+
+function weightView() {
+  const w = W();
+  const unit = w.unit;
+  const series = weight.trendSeries(w.entries);
+  const today = core.todayISO();
+  const head = `${tabsView('weight')}<section class="hero"><h1>Weight</h1>`;
+  if (!series.length) {
+    return `${head}<p class="sub">Track your weight and see where it's heading.</p></section>
+      <section class="panel welcome-run">
+        <h2>Start With Today's Weight</h2>
+        <p class="sub">Weigh in whenever you like; mornings before breakfast give the steadiest numbers. Day-to-day swings are normal, so the app follows a smoothed trend line and shows which way it's heading.</p>
+        <button class="btn primary" type="button" data-action="log-weight">＋ Log Weight</button>
+      </section>
+      ${weightGoalPanel(w, weight.goalStatus(w, today))}`;
+  }
+  const last = series.at(-1);
+  const status = weight.goalStatus(w, today);
+  const rate = weight.ratePerDay(series, today);
+  const ch30 = weight.changeOver(series, 30, today);
+  const list = [...series].reverse();
+  const shown = list.slice(0, state.weightListLimit);
+  return `${head}<p class="sub">Last weigh-in ${fmtDate(last.date)} · ${fmtW(last.value, unit)}</p></section>
+    <section class="stats big three">
+      <div><span class="label">Trend</span><span class="value">${(Math.round(last.trend * 10) / 10).toFixed(1)}</span><span class="sub">${unit} smoothed</span></div>
+      <div><span class="label">30 Days</span><span class="value">${ch30 == null ? '—' : fmtDelta(ch30, '').trim()}</span><span class="sub">${ch30 == null ? 'needs a month' : unit}</span></div>
+      <div><span class="label">Per Week</span><span class="value">${rate == null ? '—' : fmtDelta(rate * 7, '').trim()}</span><span class="sub">${rate == null ? 'needs 10+ days' : `${unit}, last 4 weeks`}</span></div>
+    </section>
+    ${weightGoalPanel(w, status)}
+    <section class="panel">
+      <h2>📉 Trend</h2>
+      <div class="chips">${WEIGHT_RANGES.map(([k, l]) => chip('weight-range', 'value', k, state.weightRange, l)).join('')}</div>
+      ${weightChart(series, w, status)}
+      <p class="sub tiny">Dots are weigh-ins; the line is the smoothed trend, which ignores day-to-day water swings.${w.goal ? ' The dotted line is your goal' + (status?.projectedDate && status.state !== 'reached' ? ', and the dashed line is where the trend is heading.' : '.') : ''} Tap a dot to edit it.</p>
+    </section>
+    <section class="panel">
+      <h2>Weigh-Ins</h2>
+      <ul class="runs">${shown
+        .map((p, i) => {
+          const prev = list[i + 1];
+          return `<li class="run-row" data-action="edit-weight" data-id="${p.id}">
+            <div><strong>${fmtDate(p.date)}</strong>${p.note ? `<span class="sub">${esc(p.note)}</span>` : ''}</div>
+            <div class="run-nums"><span>${fmtW(p.value, unit)}</span><span class="sub">${prev ? fmtDelta(p.value - prev.value, unit) : 'first'}</span></div>
+          </li>`;
+        })
+        .join('')}</ul>
+      ${list.length > shown.length ? `<button class="btn wide" type="button" data-action="more-weights">Show More (${list.length - shown.length} older)</button>` : ''}
+    </section>
+    <p class="sub center">Units: ${weight.UNITS.map((u) => `<button type="button" class="link${u === unit ? ' active' : ''}" data-action="weight-unit" data-value="${u}">${u}</button>`).join(' · ')}</p>`;
+}
+
+function openWeightDialog(id = null) {
+  const w = W();
+  const e = id ? w.entries.find((x) => x.id === id) : null;
+  const last = weight.latest(w);
+  openDialog(
+    e ? 'Edit Weigh-In' : 'Log Weight',
+    [
+      { name: 'value', type: 'number', label: `Weight (${w.unit})`, required: true, value: e?.value ?? '', placeholder: last ? String(last.value) : '' },
+      { name: 'date', type: 'date', label: 'Date', required: true, value: e?.date ?? core.todayISO(), today: !e },
+      { name: 'note', label: 'Note (optional)', value: e?.note ?? '', placeholder: 'After a run, new scale…' },
+    ],
+    {
+      submitLabel: e ? 'Save' : 'Log Weight',
+      secondary: e ? { label: 'Delete', onClick: () => deleteWeight(id) } : null,
+      onSubmit: (raw) => {
+        const value = weight.parseWeight(raw.value);
+        if (value == null) return `Enter your weight in ${w.unit}.`;
+        if (!raw.date) return 'Pick a date.';
+        if (raw.date > core.todayISO()) return "That date hasn't happened yet.";
+        let res;
+        let reached = false;
+        commit((d) => {
+          const wd = W(d);
+          res = weight.upsertEntry(wd, { date: raw.date, value, note: String(raw.note ?? '').trim() }, id);
+          reached = weight.checkReached(wd);
+        });
+        if (reached) celebrate(`🎉 Weight goal reached: ${fmtW(W().goal.target, W().unit)}!`);
+        else if (res.replaced) toast(`Replaced the weigh-in for ${fmtDate(raw.date)}`);
+        else if (!id) toast(`Logged ${fmtW(value, w.unit)}`);
+        return null;
+      },
+    },
+  );
+}
+
+function deleteWeight(id) {
+  const removed = commit((d) => core.removeById(W(d).entries, id));
+  if (!removed) return;
+  toast('Weigh-in deleted', { action: 'Undo', onAction: () => commit((d) => core.insertAt(W(d).entries, removed.item, removed.index)) });
+}
+
+function openWeightGoalDialog({ fresh = false } = {}) {
+  const w = W();
+  const g = fresh ? null : w.goal;
+  const last = weight.latest(w);
+  openDialog(
+    g ? 'Edit Weight Goal' : 'Set a Weight Goal',
+    [
+      { name: 'target', type: 'number', label: `Goal weight (${w.unit})`, required: true, value: g?.target ?? '' },
+      { name: 'date', type: 'date', label: 'Reach it by (optional)', value: g?.date ?? '' },
+    ],
+    {
+      message: g
+        ? `Progress is still measured from ${g.startValue} ${w.unit}, where this goal started on ${fmtDate(g.startDate)}.`
+        : last
+          ? `Progress is measured from your current trend weight.`
+          : 'Log a weigh-in too, so the app knows where you are starting from.',
+      onSubmit: (raw) => {
+        const target = weight.parseWeight(raw.target);
+        if (target == null) return `Enter a goal weight in ${w.unit}.`;
+        if (raw.date && raw.date <= core.todayISO()) return 'Pick a date in the future, or leave it empty.';
+        let reached = false;
+        commit((d) => {
+          const wd = W(d);
+          if (g) weight.editGoal(wd, { target, date: raw.date });
+          else weight.setGoal(wd, { target, date: raw.date });
+          reached = Boolean(wd.goal.reachedOn);
+        });
+        toast(reached ? 'You are already there. Goal marked reached.' : 'Goal saved');
+        return null;
+      },
+    },
+  );
+}
+
+function removeWeightGoal() {
+  confirmPop({
+    title: 'Remove Weight Goal?',
+    message: 'Your weigh-ins stay. You can set a new goal any time.',
+    okLabel: 'Remove',
+    danger: true,
+    onOk: () => {
+      let before = null;
+      commit((d) => {
+        const wd = W(d);
+        before = { goal: wd.goal, history: [...wd.goalHistory] };
+        weight.removeGoal(wd);
+      });
+      toast('Goal removed', {
+        action: 'Undo',
+        onAction: () =>
+          commit((d) => {
+            const wd = W(d);
+            wd.goal = before.goal;
+            wd.goalHistory = before.history;
+          }),
+      });
+    },
+  });
 }
 
 // ---------- dialogs ----------
@@ -3485,6 +3796,35 @@ function onViewClick(e) {
       if (!maybeRequestSync(true)) toast('Connect Strava first.');
       else toast('Sync started. New runs show up in a minute or two.');
       break;
+    case 'log-weight':
+      openWeightDialog();
+      break;
+    case 'edit-weight':
+      openWeightDialog(id);
+      break;
+    case 'weight-goal':
+      openWeightGoalDialog();
+      break;
+    case 'weight-goal-new':
+      openWeightGoalDialog({ fresh: true });
+      break;
+    case 'weight-goal-remove':
+      removeWeightGoal();
+      break;
+    case 'weight-range':
+      state.weightRange = el.dataset.value;
+      render();
+      break;
+    case 'more-weights':
+      state.weightListLimit += 30;
+      render();
+      break;
+    case 'weight-unit':
+      if (el.dataset.value !== W().unit) {
+        commit((d) => weight.convertUnit(W(d), el.dataset.value));
+        toast(`Switched to ${el.dataset.value}. All weigh-ins and goals were converted.`);
+      }
+      break;
     case 'sport':
       writeJSON('pbt.sport', el.dataset.value);
       state.runListLimit = 15;
@@ -3748,7 +4088,8 @@ view.addEventListener('pointerdown', onPressStart);
 
 addBtn.addEventListener('click', () => {
   const r = parseRoute();
-  if (r.name === 'exercise') openSessionDialog(r.id);
+  if (r.name === 'weight') openWeightDialog();
+  else if (r.name === 'exercise') openSessionDialog(r.id);
   else if (r.name === 'detail') openAttemptDialog(r.id);
   else openQuickLog(r.name === 'exercises' ? 'session' : 'attempt');
 });
