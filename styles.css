@@ -914,3 +914,11 @@ html, body { overflow-x: clip; }
 #quick .quick-search { width: 100%; margin: 2px 0 4px; }
 #quick .quick-new { color: var(--accent); font-weight: 600; text-align: center; border: 1px dashed var(--line); border-radius: 14px; padding: 12px; background: none; }
 #quick .quick-item[hidden] { display: none; }
+
+/* V32: polish */
+.brand { font-size: 1.4rem; }
+#menu-btn { font-size: 1.5rem; }
+.hero { margin: 2px 0 12px; }
+.status-chips .chip { align-items: center; line-height: 1; }
+.status-chips .chip .lvl.mini { margin: 0; position: relative; top: -1px; box-sizing: border-box; background-clip: padding-box; }
+.status-chips .chip .lvl.progress.mini { background: conic-gradient(var(--accent) 0 50%, transparent 50% 100%) center / 100% 100% no-repeat; }

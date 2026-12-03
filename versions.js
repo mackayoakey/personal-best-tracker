@@ -1,6 +1,18 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V32',
+    date: '2026-12-03',
+    title: 'Polish',
+    changes: [
+      'The greeting now has a sunrise, sun or moon for the time of day instead of a waving hand, and is capitalized: Good Morning.',
+      'Tabs are now Bests, Exercises, Strava, Weight.',
+      'Removed the “Your 2026 so far” line to save space at the top of Bests.',
+      'A slightly larger “Bests” title and menu button.',
+      'The In Progress circle is now centered in its chip.',
+    ],
+  },
+  {
     number: 'V31',
     date: '2026-12-03',
     title: 'Strava tab',
