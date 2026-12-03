@@ -1,6 +1,18 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V28',
+    date: '2026-12-02',
+    title: 'Cycling',
+    changes: [
+      'Strava rides now come in with your runs: road, gravel, mountain bike, indoor and e-bike rides.',
+      'The Running tab has a Running / Cycling / Both switch at the top. It changes the totals, the Am I Improving? chart, the list and the heat map, and the app remembers your choice.',
+      'Cycling shows speed (mph) instead of pace, and the distance filters fit rides (under 10, 10–25, 25+ mi).',
+      'With Both on, the heat map draws runs in orange and rides in blue.',
+      'Rides never count toward your Bests. The Mile, 5K and 10K chart stays runs only.',
+    ],
+  },
+  {
     number: 'V27',
     date: '2026-11-30',
     title: 'Updates never interrupt a log',
