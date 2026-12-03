@@ -901,3 +901,16 @@ html, body { overflow-x: clip; }
 .weight-goal .row-actions { margin-top: 12px; }
 .center { text-align: center; }
 .link.active { color: var(--text); font-weight: 700; }
+
+/* V30: ＋ Log chooser (Weight, Best, Exercise), then a short list for Best or Exercise */
+#quick.menu { inset: 0; margin: auto; width: min(420px, calc(100vw - 24px)); height: fit-content; max-height: min(640px, calc(100dvh - 48px)); border-radius: 22px; padding: 14px; display: none; }
+#quick.menu[open] { display: flex; flex-direction: column; }
+#quick.menu::backdrop { background: rgba(0, 0, 0, 0.55); }
+#quick .menu-list { gap: 8px; overflow-y: auto; }
+#quick .log-choice { display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel-2); text-align: left; }
+#quick .log-choice strong { display: block; font-size: 1.1rem; }
+#quick .log-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--bg); font-size: 1.6rem; }
+#quick .quick-back { justify-self: start; border: 0; background: none; color: var(--accent); font-weight: 600; padding: 4px 2px; }
+#quick .quick-search { width: 100%; margin: 2px 0 4px; }
+#quick .quick-new { color: var(--accent); font-weight: 600; text-align: center; border: 1px dashed var(--line); border-radius: 14px; padding: 12px; background: none; }
+#quick .quick-item[hidden] { display: none; }
