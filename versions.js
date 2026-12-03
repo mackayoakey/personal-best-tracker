@@ -1,6 +1,12 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V31',
+    date: '2026-12-03',
+    title: 'Strava tab',
+    changes: ['The Running tab is now called Strava, since it holds both runs and rides. The Running / Cycling / Both switch inside it works the same.'],
+  },
+  {
     number: 'V30',
     date: '2026-12-03',
     title: 'Simpler ＋ Log',

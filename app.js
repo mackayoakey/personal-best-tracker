@@ -353,7 +353,7 @@ function tabsView(active) {
     `<a class="tab${active === key ? ' active' : ''}" href="${href}"${active === key ? ' aria-current="page"' : ''}><span class="tab-icon" aria-hidden="true">${icon}</span><span>${label}</span></a>`;
   return `<nav class="tabs" aria-label="Sections">
     ${tab('bests', '#/', '🏆', 'Bests')}
-    ${tab('running', '#/running', running.SPORTS[curSport()].icon.slice(0, 2), curSport() === 'ride' ? 'Cycling' : 'Running')}
+    ${tab('running', '#/running', running.SPORTS[curSport()].icon.slice(0, 2), 'Strava')}
     ${tab('exercises', '#/exercises', '🏋️', 'Exercises')}
     ${tab('weight', '#/weight', '⚖️', 'Weight')}
   </nav>`;
@@ -1735,7 +1735,7 @@ function runDetailView(r) {
       return `<li><strong>${esc(label)}</strong><span>${running.fmtClock(secs)}</span><span class="sub">${running.fmtClock(secs / (meters / running.METERS_PER_MILE))}/mi</span>${action}</li>`;
     })
     .join('');
-  return `<nav class="crumbs"><a href="#/running">← ${running.SPORTS[curSport()].label}</a></nav>
+  return `<nav class="crumbs"><a href="#/running">← Strava</a></nav>
     <header class="detail-head"><div>
       <h1>${esc(r.name)}</h1>
       <p class="sub">${fmtDate(r.date)} · ${esc(new Date(`${r.start}`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))} · ${esc(typeLabel(r))}${r.trainer ? (ride ? ' · Indoor' : ' · Treadmill') : ''}</p>
@@ -1766,7 +1766,7 @@ function mapView() {
   const areas = running.places(shown).slice(0, 15);
   const names = readJSON('pbt.placeNames', {});
   return `${tabsView('running')}
-    <nav class="crumbs"><a href="#/running">← ${sp.label}</a></nav>
+    <nav class="crumbs"><a href="#/running">← Strava</a></nav>
     ${S.rides.length ? sportToggle() : ''}
     <div class="chips">${chip('map-year', 'value', 'all', yr, 'All Years')}${years.map((y) => chip('map-year', 'value', y, yr, y)).join('')}</div>
     <div id="runmap" class="runmap"></div>
@@ -2122,7 +2122,7 @@ function render() {
     title = 'Exercises · Personal Bests';
   } else if (route.name === 'running') {
     html = runningView();
-    title = `${running.SPORTS[curSport()].label} · Personal Bests`;
+    title = 'Strava · Personal Bests';
   } else if (route.name === 'runmap') {
     html = mapView();
     title = 'Heat Map · Personal Bests';
