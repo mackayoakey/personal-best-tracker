@@ -1,6 +1,18 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V29',
+    date: '2026-12-03',
+    title: 'Weight',
+    changes: [
+      'New Weight tab: log your weight (＋ Log on that tab), with today’s date filled in. One weigh-in per day; logging the same day again replaces it.',
+      'A smoothed trend line shows where your weight is really heading, without the day-to-day water swings, plus your change over 30 days and per week.',
+      'Set a goal weight, with a date if you like. The goal card shows how much is left, how far along you are, and whether you are on pace, with the date you are trending to reach it.',
+      'The chart shows weigh-ins, the trend, your goal line and where the trend is heading. Tap a dot or a weigh-in to edit or delete it.',
+      'Works in lb or kg; switching converts everything.',
+    ],
+  },
+  {
     number: 'V28',
     date: '2026-12-02',
     title: 'Cycling',

@@ -1102,7 +1102,10 @@ export function normalizeData(raw, today = todayISO()) {
   // Strava settings (which Bests each Strava distance counts toward). Runs themselves live in the strava/ folder.
   const strava = raw.strava && typeof raw.strava === 'object' ? raw.strava : undefined;
 
-  return { version: SCHEMA_VERSION, activities, ideas, exercises, categories, customUnits, tags, ...(strava ? { strava } : {}) };
+  // Weight tracking (weigh-ins and a goal) is cleaned up by weight.js when read.
+  const weight = raw.weight && typeof raw.weight === 'object' ? raw.weight : undefined;
+
+  return { version: SCHEMA_VERSION, activities, ideas, exercises, categories, customUnits, tags, ...(strava ? { strava } : {}), ...(weight ? { weight } : {}) };
 }
 
 // ---------- standing: what is done and what is left, at a glance ----------
