@@ -350,7 +350,7 @@ function tabsView(active) {
     `<a class="tab${active === key ? ' active' : ''}" href="${href}"${active === key ? ' aria-current="page"' : ''}><span class="tab-icon" aria-hidden="true">${icon}</span><span>${label}</span></a>`;
   return `<nav class="tabs" aria-label="Sections">
     ${tab('bests', '#/', '🏆', 'Bests')}
-    ${tab('running', '#/running', '🏃', 'Running')}
+    ${tab('running', '#/running', running.SPORTS[curSport()].icon.slice(0, 2), curSport() === 'ride' ? 'Cycling' : 'Running')}
     ${tab('exercises', '#/exercises', '🏋️', 'Exercises')}
   </nav>`;
 }
@@ -1384,8 +1384,10 @@ function stravaStatusText() {
   const st = S.state;
   if (!st) return S.connect?.code ? 'Connecting… the first sync starts within a minute.' : 'Not connected';
   if (st.status === 'ok') {
-    const importing = st.detailQueue > 0 ? ` · Importing details: ${st.detailedCount} of ${st.runCount} runs` : '';
-    return `Synced ${ago(st.lastSuccessAt)} · ${st.runCount} runs${importing}`;
+    const rides = st.rideCount ?? S.rides.length;
+    const count = rides ? `${st.runCount - rides} runs · ${rides} rides` : `${st.runCount} runs`;
+    const importing = st.detailQueue > 0 ? ` · Importing details: ${st.detailedCount} of ${st.runCount}` : '';
+    return `Synced ${ago(st.lastSuccessAt)} · ${count}${importing}`;
   }
   return st.message || st.status;
 }
@@ -1393,6 +1395,22 @@ function stravaStatusText() {
 function linkedActivity(effort) {
   const id = state.data.strava?.links?.[effort];
   return id ? core.findActivity(state.data, id) : null;
+}
+
+// Running / Cycling / Both: remembered on this device.
+function curSport() {
+  const v = readJSON('pbt.sport', 'run');
+  return running.SPORTS[v] ? v : 'run';
+}
+const sportList = (sport = curSport()) => (sport === 'ride' ? S.rides : sport === 'both' ? S.all : S.runs);
+const typeLabel = (r) =>
+  ({ TrailRun: 'Trail Run', VirtualRun: 'Virtual Run', GravelRide: 'Gravel Ride', MountainBikeRide: 'Mountain Bike', VirtualRide: 'Virtual Ride', EBikeRide: 'E-Bike Ride', EMountainBikeRide: 'E-Mountain Bike', Velomobile: 'Velomobile', Handcycle: 'Handcycle' })[r.type] ??
+  (running.isRide(r) ? 'Ride' : 'Run');
+function sportToggle() {
+  const cur = curSport();
+  return `<div class="sport-toggle" role="tablist" aria-label="Show">${Object.entries(running.SPORTS)
+    .map(([k, v]) => `<button type="button" role="tab" class="sport-btn${cur === k ? ' active' : ''}" aria-selected="${cur === k}" data-action="sport" data-value="${k}">${k === 'both' ? 'Both' : `${v.icon} ${v.short}`}</button>`)
+    .join('')}</div>`;
 }
 
 const chip = (action, key, value, current, label) =>
@@ -1411,7 +1429,7 @@ function heatColor(t) {
 // A scatter of runs over time: each dot is a run (bigger = longer, color = heart rate), a solid trend line,
 // and a dashed projection. Faster is drawn higher for pace and times.
 function runChart({ points, f, lowerBetter, fmtY, projection = null, highlight = null, aria }) {
-  if (points.length < 2) return '<p class="sub">Not enough runs in this range yet.</p>';
+  if (points.length < 2) return `<p class="sub">Not enough ${running.SPORTS[curSport()].plural} in this range yet.</p>`;
   const W = 640;
   const H = 330;
   const L = 82;
@@ -1504,17 +1522,22 @@ function runChart({ points, f, lowerBetter, fmtY, projection = null, highlight =
 const CONF_TEXT = { strong: 'a clear trend', moderate: 'a moderate trend', weak: 'a weak trend, mostly day-to-day variation', none: '' };
 
 function progressPanel() {
-  const metric = running.METRICS[state.runMetric] ? state.runMetric : 'pace';
-  const m = running.METRICS[metric];
+  const sport = curSport();
+  const sp = running.SPORTS[sport];
+  const metrics = running.metricsFor(sport);
+  const bands = running.bandsFor(sport);
+  const metric = metrics[state.runMetric] ? state.runMetric : Object.keys(metrics)[0];
+  const band = bands[state.runBand] ? state.runBand : 'all';
+  const m = metrics[metric];
   const today = core.todayISO();
-  const points = running.metricPoints(S.runs, metric, { range: state.runRange, band: state.runBand, today });
+  const points = running.metricPoints(sportList(sport), metric, { range: state.runRange, band, today, sport });
   const f = running.fit(points);
   const conf = running.confidence(f);
   const proj = conf === 'strong' || conf === 'moderate' ? running.project(f, today, 182) : null;
   const fmtY = (v) => m.fmt(v);
   let summary = '';
   if (points.length < 2) summary = '';
-  else if (!f || conf === 'none') summary = `<p class="sub">${points.length} runs. A trend needs at least 6 runs spread over 4 weeks.</p>`;
+  else if (!f || conf === 'none') summary = `<p class="sub">${points.length} ${sp.plural}. A trend needs at least 6 ${sp.plural} spread over 4 weeks.</p>`;
   else {
     const first = f.at(Math.min(...points.map((p) => p.x)));
     const last = f.at(Math.max(...points.map((p) => p.x)));
@@ -1523,16 +1546,16 @@ function progressPanel() {
     const perMonth = metric === 'pace' ? `${Math.abs(Math.round(f.slope * 30.44))} sec/mi` : `${m.fmt(Math.abs(f.slope * 30.44))} ${m.unit}`;
     const word = m.lowerBetter === null ? (f.slope > 0 ? 'rising' : 'falling') : better ? 'improving' : 'slipping';
     summary = `<p class="trend ${better === null ? '' : better ? 'on-track' : 'off-track'}">${better === null ? '→' : better ? '↗' : '↘'} ${m.label} ${word} about ${perMonth} per month</p>
-      <p class="sub">Along the trend line: ${fmtY(first)} → ${fmtY(last)} ${m.unit === '/mi' ? 'per mile' : m.unit} over ${points.length} runs. That is ${CONF_TEXT[conf]}.</p>
+      <p class="sub">Along the trend line: ${fmtY(first)} → ${fmtY(last)} ${m.unit === '/mi' ? 'per mile' : m.unit} over ${points.length} ${sp.plural}. That is ${CONF_TEXT[conf]}.</p>
       ${proj ? `<p class="sub">If it keeps up: about <strong>${fmtY(proj.value)}${m.unit === '/mi' ? '/mi' : ` ${m.unit}`}</strong> by ${fmtDate(proj.date)} (dashed line).</p>` : conf === 'weak' ? '<p class="sub">Too noisy to project yet. Try a narrower distance, or Efficiency, which allows for how hard you ran.</p>' : ''}`;
   }
   return `<section class="panel">
     <div class="panel-head"><h2>📈 Am I Improving?</h2></div>
-    <div class="chips">${Object.entries(running.METRICS).map(([k, v]) => chip('run-metric', 'value', k, metric, v.label)).join('')}</div>
+    <div class="chips">${Object.entries(metrics).map(([k, v]) => chip('run-metric', 'value', k, metric, v.label)).join('')}</div>
     <div class="chips">${RANGES.map(([k, l]) => chip('run-range', 'value', k, state.runRange, l)).join('')}</div>
-    <div class="chips">${Object.entries(running.DISTANCE_BANDS).map(([k, [l]]) => chip('run-band', 'value', k, state.runBand, l)).join('')}</div>
-    ${runChart({ points, f, lowerBetter: m.lowerBetter, fmtY, projection: proj, aria: `${m.label} of each run over time` })}
-    <p class="sub tiny">Each dot is a run: bigger is longer, warmer color is a higher heart rate. Tap a dot to open the run. ${esc(m.help)}</p>
+    ${Object.keys(bands).length > 1 ? `<div class="chips">${Object.entries(bands).map(([k, [l]]) => chip('run-band', 'value', k, band, l)).join('')}</div>` : ''}
+    ${runChart({ points, f, lowerBetter: m.lowerBetter, fmtY, projection: proj, aria: `${m.label} of each ${sp.noun} over time` })}
+    <p class="sub tiny">Each dot is a ${sp.noun}: bigger is longer, warmer color is a higher heart rate. Tap a dot to open it. ${esc(m.help)}${sport === 'both' ? ' Pick Running or Cycling to see pace or speed.' : ''}</p>
     ${summary}
   </section>`;
 }
@@ -1575,35 +1598,52 @@ function racePanel() {
 }
 
 function runRow(r) {
-  const pace = running.paceSecPerMile(r);
+  const ride = running.isRide(r);
+  const speed = ride ? running.mph(r) : null;
+  const icon = curSport() === 'both' ? `${ride ? '🚴' : '🏃'} ` : '';
   return `<li class="run-row" data-action="open-run" data-id="${r.id}">
-    <div><strong>${esc(r.name)}</strong><span class="sub">${fmtDate(r.date)}${r.type !== 'Run' ? ` · ${esc(r.type === 'TrailRun' ? 'Trail' : r.type === 'VirtualRun' ? 'Virtual' : r.type)}` : ''}${r.trainer ? ' · Treadmill' : ''}</span></div>
-    <div class="run-nums"><span>${fmtMi(running.miles(r))} mi</span><span class="sub">${fmtPace(pace)}${r.hr ? ` · ${Math.round(r.hr)} bpm` : ''}</span></div>
+    <div><strong>${icon}${esc(r.name)}</strong><span class="sub">${fmtDate(r.date)}${r.type !== 'Run' && r.type !== 'Ride' ? ` · ${esc(typeLabel(r))}` : ''}${r.trainer ? (ride ? ' · Indoor' : ' · Treadmill') : ''}</span></div>
+    <div class="run-nums"><span>${fmtMi(running.miles(r))} mi</span><span class="sub">${ride ? (speed ? `${speed.toFixed(1)} mph` : '—') : fmtPace(running.paceSecPerMile(r))}${r.hr ? ` · ${Math.round(r.hr)} bpm` : ''}</span></div>
   </li>`;
 }
 
 function runningView() {
   const connected = strava.isConnected();
+  const sport = curSport();
+  const sp = running.SPORTS[sport];
+  const list = sportList(sport);
   const head = `${tabsView('running')}
-    <section class="hero"><h1>Running</h1><p class="sub">${esc(stravaStatusText())}</p></section>`;
+    ${S.all.length ? sportToggle() : ''}
+    <section class="hero"><h1>${sp.label}</h1><p class="sub">${esc(stravaStatusText())}</p></section>`;
   if (!isConfigured()) {
     return `${head}<div class="notice">☁️ Connect GitHub first (☰ → Sync Settings). Strava runs are saved in the same private repository. <button class="link" data-action="settings">Connect</button></div>`;
   }
-  if (!S.runs.length) {
+  if (!S.all.length) {
     return `${head}
       <section class="panel welcome-run">
-        <h2>Bring In Your Strava Runs</h2>
-        <p class="sub">Every run, back to your first: pace, heart rate, distance, your fastest mile, 5K and 10K inside each run, and a heat map of everywhere you've run. New runs arrive on their own.</p>
+        <h2>Bring In Your Strava Runs and Rides</h2>
+        <p class="sub">Every run and ride, back to your first: pace or speed, heart rate, distance, your fastest mile, 5K and 10K inside each run, and a heat map of everywhere you've been. New ones arrive on their own.</p>
         ${S.state?.status === 'error' ? `<p class="warn-note">${esc(S.state.message)}</p>` : ''}
         ${S.connect?.code && !connected && S.state?.status !== 'error' ? '<p class="sub">Connecting… the first sync usually takes a minute or two. This page updates when it is done.</p>' : ''}
         <button class="btn primary big" type="button" data-action="strava-settings">${hasStravaSetup() ? 'Strava Settings' : 'Connect Strava'}</button>
       </section>`;
   }
   const year = core.currentYear();
-  const ty = running.totals(S.runs, (r) => core.yearOf(r.date) === year);
-  const at = running.totals(S.runs);
-  const recent = [...S.runs].reverse().slice(0, state.runListLimit);
-  const placesCount = running.places(S.runs).length;
+  const ty = running.totals(list, (r) => core.yearOf(r.date) === year);
+  const at = running.totals(list);
+  const recent = [...list].reverse().slice(0, state.runListLimit);
+  const placesCount = running.places(list).length;
+  const plural = (n) => (n === 1 ? sp.noun : sp.plural);
+  const middle =
+    sport === 'ride'
+      ? `<div><span class="label">${year} Avg Speed</span><span class="value">${ty.mph ? ty.mph.toFixed(1) : '—'}</span><span class="sub">mph</span></div>`
+      : sport === 'both'
+        ? `<div><span class="label">${year} Time</span><span class="value">${Math.round(ty.moving / 3600)}</span><span class="sub">hours moving</span></div>`
+        : `<div><span class="label">${year} Avg Pace</span><span class="value">${ty.pace ? running.fmtClock(ty.pace) : '—'}</span><span class="sub">per mile</span></div>`;
+  if (!list.length) {
+    return `${head}
+      <section class="panel"><p class="sub">No ${sp.plural} from Strava yet. ${sport === 'ride' ? 'Rides arrive with the next sync after they are on Strava.' : ''}</p></section>`;
+  }
   return `${head}
     ${S.state?.status === 'error' || S.state?.status === 'needs-connect' ? `<p class="warn-note">${esc(S.state.message)} <button class="link" type="button" data-action="strava-settings">Strava Settings</button></p>` : ''}
     <div class="row-actions run-actions">
@@ -1611,27 +1651,29 @@ function runningView() {
       <button class="btn small" type="button" data-action="strava-settings">Strava Settings</button>
     </div>
     <section class="stats big three">
-      <div><span class="label">${year} Miles</span><span class="value">${fmtMi(ty.miles)}</span><span class="sub">${ty.count} runs</span></div>
-      <div><span class="label">${year} Avg Pace</span><span class="value">${ty.pace ? running.fmtClock(ty.pace) : '—'}</span><span class="sub">per mile</span></div>
-      <div><span class="label">All-Time Miles</span><span class="value">${fmtMi(at.miles)}</span><span class="sub">${at.count} runs since ${S.runs[0].date.slice(0, 4)}</span></div>
+      <div><span class="label">${year} Miles</span><span class="value">${fmtMi(ty.miles)}</span><span class="sub">${ty.count} ${plural(ty.count)}</span></div>
+      ${middle}
+      <div><span class="label">All-Time Miles</span><span class="value">${fmtMi(at.miles)}</span><span class="sub">${at.count} ${plural(at.count)} since ${list[0].date.slice(0, 4)}</span></div>
     </section>
     ${progressPanel()}
-    ${racePanel()}
+    ${sport === 'run' && S.runs.length ? racePanel() : ''}
     <section class="panel map-teaser" data-action="open-map" role="button" tabindex="0">
       <div class="panel-head"><h2>🗺️ Heat Map</h2><span class="link">Open →</span></div>
-      <p class="sub">${at.count} runs in ${placesCount} area${placesCount === 1 ? '' : 's'}. See every street you've run.</p>
+      <p class="sub">${at.count} ${plural(at.count)} in ${placesCount} area${placesCount === 1 ? '' : 's'}. See every street you've ${sport === 'ride' ? 'ridden' : sport === 'both' ? 'run and ridden' : 'run'}.</p>
     </section>
     <section class="panel">
-      <h2>🏃 Runs</h2>
+      <h2>${sport === 'both' ? '🏃🚴 Runs and Rides' : sport === 'ride' ? '🚴 Rides' : '🏃 Runs'}</h2>
       <ul class="runs">${recent.map(runRow).join('')}</ul>
-      ${S.runs.length > recent.length ? `<button class="btn wide" type="button" data-action="more-runs">Show More (${S.runs.length - recent.length} older)</button>` : ''}
+      ${list.length > recent.length ? `<button class="btn wide" type="button" data-action="more-runs">Show More (${list.length - recent.length} older)</button>` : ''}
     </section>`;
 }
 
 const hasStravaSetup = () => strava.hasCredentials();
 
 function runDetailView(r) {
+  const ride = running.isRide(r);
   const pace = running.paceSecPerMile(r);
+  const speed = running.mph(r);
   const mpb = running.metersPerBeat(r);
   const cell = (label, value, sub = '') => `<div><span class="label">${label}</span><span class="value">${value}</span>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`;
   const efforts = running.EFFORTS.filter(([k]) => r.efforts?.[k]);
@@ -1648,42 +1690,47 @@ function runDetailView(r) {
       return `<li><strong>${esc(label)}</strong><span>${running.fmtClock(secs)}</span><span class="sub">${running.fmtClock(secs / (meters / running.METERS_PER_MILE))}/mi</span>${action}</li>`;
     })
     .join('');
-  return `<nav class="crumbs"><a href="#/running">← Running</a></nav>
+  return `<nav class="crumbs"><a href="#/running">← ${running.SPORTS[curSport()].label}</a></nav>
     <header class="detail-head"><div>
       <h1>${esc(r.name)}</h1>
-      <p class="sub">${fmtDate(r.date)} · ${esc(new Date(`${r.start}`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))} · ${esc(r.type === 'TrailRun' ? 'Trail Run' : r.type === 'VirtualRun' ? 'Virtual Run' : 'Run')}${r.trainer ? ' · Treadmill' : ''}</p>
+      <p class="sub">${fmtDate(r.date)} · ${esc(new Date(`${r.start}`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))} · ${esc(typeLabel(r))}${r.trainer ? (ride ? ' · Indoor' : ' · Treadmill') : ''}</p>
     </div>
     <div class="row-actions"><a class="btn" href="https://www.strava.com/activities/${r.id}" target="_blank" rel="noopener">View on Strava</a></div></header>
     <section class="stats big run-stats">
       ${cell('Distance', `${running.miles(r).toFixed(2)}<small class="unit"> mi</small>`)}
       ${cell('Moving Time', running.fmtClock(r.moving), r.elapsed > r.moving + 60 ? `${running.fmtClock(r.elapsed)} total` : '')}
-      ${cell('Pace', pace ? running.fmtClock(pace) : '—', 'per mile')}
+      ${ride ? cell('Speed', speed ? speed.toFixed(1) : '—', 'mph average') : cell('Pace', pace ? running.fmtClock(pace) : '—', 'per mile')}
       ${cell('Avg Heart Rate', r.hr ? Math.round(r.hr) : '—', r.maxHr ? `max ${Math.round(r.maxHr)}` : 'bpm')}
       ${cell('Elevation', `${Math.round(r.elevation * 3.28084)}<small class="unit"> ft</small>`)}
       ${cell('Efficiency', mpb ? mpb.toFixed(2) : '—', 'm per heartbeat')}
     </section>
     ${strava.routeFor(r) ? '<section class="panel"><div id="runmap" class="runmap small"></div></section>' : ''}
-    <section class="panel"><h2>⏱️ Fastest Stretches</h2>
+    ${ride ? '' : `<section class="panel"><h2>⏱️ Fastest Stretches</h2>
       ${efforts.length ? `<ul class="effort-list">${effortRows}</ul><p class="sub tiny">Strava's fastest time for each distance within this run. Ones linked to a Best can be logged as an attempt.</p>` : `<p class="sub">${r.manual ? 'Entered by hand on Strava, so it has no split times.' : r.detailed ? 'No split times for this run.' : 'Split times arrive with the next sync.'}</p>`}
-    </section>`;
+    </section>`}`;
 }
 
 function mapView() {
-  const years = [...new Set(S.runs.map((r) => r.date.slice(0, 4)))].sort().reverse();
+  const sport = curSport();
+  const sp = running.SPORTS[sport];
+  const list = sportList(sport);
+  const years = [...new Set(list.map((r) => r.date.slice(0, 4)))].sort().reverse();
   const yr = years.includes(state.mapYear) ? state.mapYear : 'all';
-  const shown = S.runs.filter((r) => yr === 'all' || r.date.startsWith(yr));
+  const shown = list.filter((r) => yr === 'all' || r.date.startsWith(yr));
+  const plural = (n) => (n === 1 ? sp.noun : sp.plural);
   const areas = running.places(shown).slice(0, 15);
   const names = readJSON('pbt.placeNames', {});
   return `${tabsView('running')}
-    <nav class="crumbs"><a href="#/running">← Running</a></nav>
+    <nav class="crumbs"><a href="#/running">← ${sp.label}</a></nav>
+    ${S.rides.length ? sportToggle() : ''}
     <div class="chips">${chip('map-year', 'value', 'all', yr, 'All Years')}${years.map((y) => chip('map-year', 'value', y, yr, y)).join('')}</div>
     <div id="runmap" class="runmap"></div>
-    <p class="sub tiny">${shown.length} runs · ${fmtMi(running.totals(shown).miles)} mi. Brighter lines are streets you've run more often. Tap a line to open that run.</p>
+    <p class="sub tiny">${shown.length} ${plural(shown.length)} · ${fmtMi(running.totals(shown).miles)} mi. Brighter lines are streets you've been on more often.${sport === 'both' ? ' <span class="key-run">Orange</span> lines are runs and <span class="key-ride">blue</span> lines are rides.' : ''} Tap a line to open it.</p>
     <section class="panel"><h2>📍 Where You've Run</h2>
       <ul class="places">${areas
         .map(
           (p) =>
-            `<li data-action="map-place" data-lat="${p.lat}" data-lng="${p.lng}" data-key="${esc(p.key)}"><strong data-place-name="${esc(p.key)}">${esc(names[p.key] ?? `${p.lat.toFixed(2)}, ${p.lng.toFixed(2)}`)}</strong><span class="sub">${p.count} run${p.count === 1 ? '' : 's'} · ${fmtMi(p.miles)} mi · ${core.yearOf(p.first) === core.yearOf(p.last) ? core.yearOf(p.first) : `${core.yearOf(p.first)}–${core.yearOf(p.last)}`}</span></li>`,
+            `<li data-action="map-place" data-lat="${p.lat}" data-lng="${p.lng}" data-key="${esc(p.key)}"><strong data-place-name="${esc(p.key)}">${esc(names[p.key] ?? `${p.lat.toFixed(2)}, ${p.lng.toFixed(2)}`)}</strong><span class="sub">${p.count} ${plural(p.count)} · ${fmtMi(p.miles)} mi · ${core.yearOf(p.first) === core.yearOf(p.last) ? core.yearOf(p.first) : `${core.yearOf(p.first)}–${core.yearOf(p.last)}`}</span></li>`,
         )
         .join('')}</ul>
     </section>`;
@@ -1738,15 +1785,18 @@ async function mountMap(route) {
   const renderer = L.canvas({ padding: 0.5 });
   if (route.name === 'run') {
     const r = strava.runById(route.id);
-    const line = L.polyline(running.decodePolyline(strava.routeFor(r)), { renderer, color: '#f0985a', weight: 4, opacity: 0.95 }).addTo(map);
+    const line = L.polyline(running.decodePolyline(strava.routeFor(r)), { renderer, color: running.isRide(r) ? '#4fa3ff' : '#f0985a', weight: 4, opacity: 0.95 }).addTo(map);
     map.fitBounds(line.getBounds(), { padding: [20, 20], animate: false });
     return;
   }
   const yr = state.mapYear;
-  const list = strava.allRoutes((r) => yr === 'all' || r.date.startsWith(yr));
+  const match = running.SPORTS[curSport()].match;
+  const list = strava.allRoutes((r) => match(r) && (yr === 'all' || r.date.startsWith(yr)));
   let bounds = null;
   for (const { run, poly } of list) {
-    const line = L.polyline(running.decodePolyline(poly), { renderer, color: '#ff7a45', weight: 2.5, opacity: 0.3, interactive: true });
+    // Runs are orange, rides blue, so with Both on you can tell them apart.
+    const color = running.isRide(run) ? '#4fa3ff' : '#ff7a45';
+    const line = L.polyline(running.decodePolyline(poly), { renderer, color, weight: 2.5, opacity: 0.3, interactive: true });
     line.on('click', (e) => {
       L.popup()
         .setLatLng(e.latlng)
@@ -1757,7 +1807,7 @@ async function mountMap(route) {
   }
   if (state.mapCenter) map.setView(state.mapCenter.center, state.mapCenter.zoom, { animate: false });
   else {
-    // Start on the area with the most runs rather than fitting the whole world.
+    // Start on the area with the most activity rather than fitting the whole world.
     const top = running.places(list.map((x) => x.run))[0];
     if (top) {
       const ids = new Set(top.runs);
@@ -1996,7 +2046,7 @@ function render() {
   if (!state.started) return;
   const route = parseRoute();
   // Keep a map in place (zoom and position) unless what it shows has changed.
-  const mapKey = ['runmap', 'run'].includes(route.name) ? `${location.hash}|${state.mapYear}|${S.runs.length}|${Object.values(S.shas).join()}` : null;
+  const mapKey = ['runmap', 'run'].includes(route.name) ? `${location.hash}|${state.mapYear}|${curSport()}|${S.all.length}|${Object.values(S.shas).join()}` : null;
   if (mapKey && mapKey === state.mapKey && activeMap) return;
   state.mapKey = mapKey;
   let html;
@@ -2023,7 +2073,7 @@ function render() {
     title = 'Exercises · Personal Bests';
   } else if (route.name === 'running') {
     html = runningView();
-    title = 'Running · Personal Bests';
+    title = `${running.SPORTS[curSport()].label} · Personal Bests`;
   } else if (route.name === 'runmap') {
     html = mapView();
     title = 'Heat Map · Personal Bests';
@@ -3434,6 +3484,12 @@ function onViewClick(e) {
     case 'strava-sync':
       if (!maybeRequestSync(true)) toast('Connect Strava first.');
       else toast('Sync started. New runs show up in a minute or two.');
+      break;
+    case 'sport':
+      writeJSON('pbt.sport', el.dataset.value);
+      state.runListLimit = 15;
+      state.mapCenter = null;
+      render();
       break;
     case 'run-metric':
       state.runMetric = el.dataset.value;

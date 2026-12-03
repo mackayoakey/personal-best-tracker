@@ -185,6 +185,32 @@ export const paceSecPerMile = (r) => (r.distance > 0 && r.moving > 0 ? r.moving 
 // Distance covered per heartbeat. When it goes up, you run faster for the same effort.
 export const metersPerBeat = (r) => (r.hr && r.moving > 0 && r.distance > 0 ? r.distance / r.moving / (r.hr / 60) : null);
 
+// ---------- sports: runs and rides ----------
+
+export const sportOf = (r) => (r.sport === 'ride' ? 'ride' : 'run');
+export const isRide = (r) => sportOf(r) === 'ride';
+export const mph = (r) => (r.distance > 0 && r.moving > 0 ? miles(r) / (r.moving / 3600) : null);
+
+// The Running tab's toggle: Running, Cycling or Both.
+export const SPORTS = {
+  run: { label: 'Running', short: 'Running', icon: '🏃', noun: 'run', plural: 'runs', match: (r) => !isRide(r) },
+  ride: { label: 'Cycling', short: 'Cycling', icon: '🚴', noun: 'ride', plural: 'rides', match: isRide },
+  both: { label: 'Running & Cycling', short: 'Both', icon: '🏃🚴', noun: 'activity', plural: 'activities', match: () => true },
+};
+
+// Pace makes sense for runs, speed for rides. With both shown, only measures that compare across them.
+export function metricsFor(sport) {
+  if (sport === 'ride') return { speed: RIDE_METRICS.speed, efficiency: METRICS.efficiency, hr: METRICS.hr, distance: { ...METRICS.distance, help: 'Distance of each ride.' } };
+  if (sport === 'both') return { hr: METRICS.hr, distance: { ...METRICS.distance, help: 'Distance of each run and ride.' }, time: RIDE_METRICS.time };
+  return METRICS;
+}
+
+export function bandsFor(sport) {
+  if (sport === 'ride') return RIDE_BANDS;
+  if (sport === 'both') return { all: DISTANCE_BANDS.all };
+  return DISTANCE_BANDS;
+}
+
 export const METRICS = {
   pace: { label: 'Pace', unit: '/mi', lowerBetter: true, get: paceSecPerMile, fmt: (v) => `${fmtClock(v)}`, help: 'Average moving pace per mile.' },
   efficiency: { label: 'Efficiency', unit: 'm/beat', lowerBetter: false, get: metersPerBeat, fmt: (v) => v.toFixed(2), help: 'Meters covered per heartbeat. Rising means faster at the same heart rate, the clearest sign of aerobic fitness.' },
@@ -200,6 +226,18 @@ export function fmtClock(secs) {
   const ss = String(s % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
+
+const RIDE_METRICS = {
+  speed: { label: 'Speed', unit: 'mph', lowerBetter: false, get: mph, fmt: (v) => v.toFixed(1), help: 'Average moving speed.' },
+  time: { label: 'Time', unit: 'min', lowerBetter: false, get: (r) => (r.moving > 0 ? r.moving / 60 : null), fmt: (v) => String(Math.round(v)), help: 'Moving time of each run and ride, in minutes.' },
+};
+
+export const RIDE_BANDS = {
+  all: ['All', () => true],
+  short: ['Under 10 mi', (r) => miles(r) < 10],
+  mid: ['10–25 mi', (r) => miles(r) >= 10 && miles(r) < 25],
+  long: ['25+ mi', (r) => miles(r) >= 25],
+};
 
 export const DISTANCE_BANDS = {
   all: ['All', () => true],
@@ -248,9 +286,9 @@ export function confidence(f) {
 
 export const dayOf = (iso) => core.dayNumber(iso);
 
-export function metricPoints(runs, metric, { range = '12m', band = 'all', today } = {}) {
-  const m = METRICS[metric];
-  const bandFn = DISTANCE_BANDS[band]?.[1] ?? (() => true);
+export function metricPoints(runs, metric, { range = '12m', band = 'all', today, sport = 'run' } = {}) {
+  const m = metricsFor(sport)[metric] ?? METRICS[metric];
+  const bandFn = bandsFor(sport)[band]?.[1] ?? (() => true);
   return runs
     .filter((r) => inRange(r, range, today) && bandFn(r))
     .map((r) => ({ run: r, x: dayOf(r.date), y: m.get(r) }))
@@ -294,7 +332,8 @@ export function totals(runs, filter = () => true) {
   const list = runs.filter(filter);
   const dist = list.reduce((s, r) => s + r.distance, 0);
   const moving = list.reduce((s, r) => s + r.moving, 0);
-  return { count: list.length, miles: dist / METERS_PER_MILE, moving, pace: dist > 0 ? moving / (dist / METERS_PER_MILE) : null };
+  const mi = dist / METERS_PER_MILE;
+  return { count: list.length, miles: mi, moving, pace: dist > 0 ? moving / mi : null, mph: moving > 0 ? mi / (moving / 3600) : null };
 }
 
 // Groups run starts into areas about 15 km across. Largest first.

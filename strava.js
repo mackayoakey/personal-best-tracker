@@ -12,7 +12,9 @@ const SCOPE = 'read,activity:read_all';
 
 export const store = {
   loaded: false,
-  runs: [],
+  all: [], // every activity from runs.json: runs and rides
+  runs: [], // runs only (these feed Bests and the Mile/5K/10K chart)
+  rides: [], // rides only
   state: null, // { status, message, lastRunAt, lastSuccessAt, runCount, detailedCount, detailQueue, connected, athlete }
   connect: null, // { clientId, clientSecret, ... } as saved in the data repository
   routes: {}, // { year: { activityId: polyline } }
@@ -47,21 +49,33 @@ async function idb(mode, fn) {
 const idbGet = (key) => idb('readonly', (s) => s.get(key)).catch(() => undefined);
 const idbSet = (key, value) => idb('readwrite', (s) => s.put(value, key)).catch(() => {});
 
+// runs.json holds runs and rides. Older files have no "sport": everything there was a run.
+export const sportOf = (r) => (r.sport === 'ride' ? 'ride' : 'run');
+function setActivities(list) {
+  store.all = Array.isArray(list) ? list : [];
+  store.runs = store.all.filter((r) => sportOf(r) === 'run');
+  store.rides = store.all.filter((r) => sportOf(r) === 'ride');
+}
+
 export async function loadLocal() {
   if (store.loaded) return store;
   const saved = await idbGet('main');
-  if (saved) Object.assign(store, saved);
+  if (saved) {
+    const { all, runs, ...rest } = saved;
+    Object.assign(store, rest);
+    setActivities(all ?? runs);
+  }
   store.routes = (await idbGet('routes')) ?? {};
   store.loaded = true;
   return store;
 }
 
 function saveMain() {
-  return idbSet('main', { runs: store.runs, state: store.state, connect: store.connect, shas: store.shas });
+  return idbSet('main', { all: store.all, state: store.state, connect: store.connect, shas: store.shas });
 }
 
 export async function clearLocal() {
-  Object.assign(store, { runs: [], state: null, connect: null, routes: {}, shas: {}, checkedAt: 0 });
+  Object.assign(store, { all: [], runs: [], rides: [], state: null, connect: null, routes: {}, shas: {}, checkedAt: 0 });
   await idbSet('main', null);
   await idbSet('routes', {});
 }
@@ -83,7 +97,7 @@ export async function refresh(cfg) {
   };
   out.stateChanged = await get('state.json', (v) => (store.state = v));
   await get('connect.json', (v) => (store.connect = v));
-  out.runsChanged = await get('runs.json', (v) => (store.runs = Array.isArray(v?.runs) ? v.runs : []));
+  out.runsChanged = await get('runs.json', (v) => setActivities(v?.runs));
 
   if (files.some((f) => f.name === 'routes')) {
     const years = await gh.listDir(cfg, 'strava/routes');
@@ -110,13 +124,13 @@ export async function refresh(cfg) {
 
 export const isConnected = () => Boolean(store.state?.connected);
 export const hasCredentials = () => Boolean(store.connect?.clientId && store.connect?.clientSecret);
-export const runById = (id) => store.runs.find((r) => String(r.id) === String(id));
+export const runById = (id) => store.all.find((r) => String(r.id) === String(id));
 export function routeFor(run) {
   return store.routes[run.date.slice(0, 4)]?.[String(run.id)] ?? null;
 }
 export function allRoutes(filter = () => true) {
   const out = [];
-  for (const r of store.runs) {
+  for (const r of store.all) {
     if (!filter(r)) continue;
     const p = routeFor(r);
     if (p) out.push({ run: r, poly: p });
