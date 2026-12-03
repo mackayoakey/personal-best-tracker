@@ -1,6 +1,16 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V30',
+    date: '2026-12-03',
+    title: 'Simpler ＋ Log',
+    changes: [
+      '＋ Log now asks one question first: Weight, Best or Exercise. It works the same from every tab.',
+      'Weight goes straight to the weight form. Best and Exercise show a short list to pick from, most recent first, with search when the list is long and a “New” button at the bottom.',
+      'If you only have one Best or one exercise, it skips the list and opens the form.',
+    ],
+  },
+  {
     number: 'V29',
     date: '2026-12-03',
     title: 'Weight',

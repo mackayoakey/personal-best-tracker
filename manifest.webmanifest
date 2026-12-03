@@ -8,8 +8,9 @@
   "background_color": "#1e1414",
   "theme_color": "#1e1414",
   "shortcuts": [
-    { "name": "Log Attempt", "short_name": "Log Attempt", "url": "./#/quick-log", "icons": [{ "src": "icon-v4-192.png", "sizes": "192x192", "type": "image/png" }] },
-    { "name": "Log Session", "short_name": "Log Session", "url": "./#/quick-session", "icons": [{ "src": "icon-v4-192.png", "sizes": "192x192", "type": "image/png" }] }
+    { "name": "Log", "short_name": "Log", "url": "./#/quick-log", "icons": [{ "src": "icon-v4-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Log Session", "short_name": "Log Session", "url": "./#/quick-session", "icons": [{ "src": "icon-v4-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Log Weight", "short_name": "Log Weight", "url": "./#/quick-weight", "icons": [{ "src": "icon-v4-192.png", "sizes": "192x192", "type": "image/png" }] }
   ],
   "icons": [
     { "src": "icon-v4-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

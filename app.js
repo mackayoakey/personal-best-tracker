@@ -1239,11 +1239,36 @@ function reviewView(year) {
 const quickEl = $('#quick');
 
 // A short list to pick from, most recently used first, then the usual log form opens.
-function openQuickLog(kind) {
+// ＋ Log: first choose what to log (Weight, Best or Exercise), then go straight to a screen for it.
+// Best and Exercise ask which one, most recently logged first, with search once the list gets long.
+function openQuickLog(kind = 'choose') {
+  const list = $('#quick-list');
+  quickEl.dataset.kind = kind;
+  quickEl.classList.toggle('choosing', kind === 'choose');
+  if (kind === 'choose') {
+    const w = W();
+    const lastW = weight.latest(w);
+    const acts = state.data.activities.filter((x) => !x.archived).length;
+    const exs = state.data.exercises.filter((x) => !x.archived).length;
+    $('#quick-title').textContent = 'What Are You Logging?';
+    list.innerHTML = `
+      <button type="button" class="log-choice" data-quick-kind="weight"><span class="log-icon" aria-hidden="true">⚖️</span><span><strong>Weight</strong><span class="sub">${lastW ? `Last: ${fmtW(lastW.value, w.unit)} · ${fmtDateShort(lastW.date)}` : 'Log today’s weight'}</span></span></button>
+      <button type="button" class="log-choice" data-quick-kind="attempt"><span class="log-icon" aria-hidden="true">🏆</span><span><strong>Best</strong><span class="sub">${acts > 1 ? `An attempt at one of your ${acts} Bests` : acts ? `An attempt at ${esc(state.data.activities.find((x) => !x.archived).name)}` : 'Add your first Best'}</span></span></button>
+      <button type="button" class="log-choice" data-quick-kind="session"><span class="log-icon" aria-hidden="true">🏋️</span><span><strong>Exercise</strong><span class="sub">${exs > 1 ? `A session of one of your ${exs} exercises` : exs ? `A session of ${esc(state.data.exercises.find((x) => !x.archived).name)}` : 'Add your first exercise'}</span></span></button>`;
+    if (!quickEl.open) quickEl.showModal();
+    return;
+  }
+  if (kind === 'weight') {
+    if (quickEl.open) quickEl.close();
+    openWeightDialog();
+    return;
+  }
   const isSession = kind === 'session';
   const items = (isSession ? state.data.exercises : state.data.activities).filter((x) => !x.archived);
-  if (!items.length) {
-    toast(isSession ? 'Add an exercise first.' : 'Add an activity first.');
+  if (items.length <= 1) {
+    if (quickEl.open) quickEl.close();
+    if (!items.length) (isSession ? openExerciseDialog : openActivityDialog)();
+    else (isSession ? openSessionDialog : openAttemptDialog)(items[0].id);
     return;
   }
   const lastOf = (x) => (isSession ? core.lastSession(x) : core.sortAttempts(x.attempts).at(-1)) ?? null;
@@ -1256,20 +1281,20 @@ function openQuickLog(kind) {
     const [qd, qc] = rank(q);
     return pd !== qd ? (pd < qd ? 1 : -1) : qc - pc;
   });
-  if (items.length === 1) {
-    (isSession ? openSessionDialog : openAttemptDialog)(items[0].id);
-    return;
-  }
-  $('#quick-title').textContent = isSession ? 'Log A Session' : 'Log An Attempt';
-  quickEl.dataset.kind = kind;
-  $('#quick-list').innerHTML = items
-    .map((x) => {
-      const l = lastOf(x);
-      const last = l ? (isSession ? `${topSetText(core.sessionStats(l, x.assisted), x.unit, x.assisted)} · ${fmtDateShort(l.date)}` : `${fmtValue(l.result, x.unit)} · ${fmtDateShort(l.date)}`) : 'Nothing logged yet';
-      return `<button type="button" data-quick-id="${x.id}"><strong>${esc(x.name)}</strong><span class="sub">${last}</span></button>`;
-    })
-    .join('');
+  $('#quick-title').textContent = isSession ? 'Which Exercise?' : 'Which Best?';
+  list.innerHTML = `
+    <button type="button" class="quick-back" data-quick-kind="choose">← Back</button>
+    ${items.length > 6 ? `<input type="search" class="quick-search" placeholder="Search" aria-label="Search" autocomplete="off" data-quick-search>` : ''}
+    ${items
+      .map((x) => {
+        const l = lastOf(x);
+        const last = l ? (isSession ? `${topSetText(core.sessionStats(l, x.assisted), x.unit, x.assisted)} · ${fmtDateShort(l.date)}` : `${fmtValue(l.result, x.unit)} · ${fmtDateShort(l.date)}`) : 'Nothing logged yet';
+        return `<button type="button" class="quick-item" data-quick-id="${x.id}" data-name="${esc(x.name.toLowerCase())}"><strong>${esc(x.name)}</strong><span class="sub">${last}</span></button>`;
+      })
+      .join('')}
+    <button type="button" class="quick-new" data-quick-new="${kind}">＋ New ${isSession ? 'Exercise' : 'Best'}</button>`;
   if (!quickEl.open) quickEl.showModal();
+  list.scrollTop = 0;
 }
 
 quickEl.addEventListener('click', (e) => {
@@ -1277,19 +1302,35 @@ quickEl.addEventListener('click', (e) => {
     quickEl.close();
     return;
   }
+  const k = e.target.closest('[data-quick-kind]');
+  if (k) {
+    openQuickLog(k.dataset.quickKind);
+    return;
+  }
+  const n = e.target.closest('[data-quick-new]');
+  if (n) {
+    quickEl.close();
+    (n.dataset.quickNew === 'session' ? openExerciseDialog : openActivityDialog)();
+    return;
+  }
   const b = e.target.closest('[data-quick-id]');
   if (!b) return;
   quickEl.close();
   (quickEl.dataset.kind === 'session' ? openSessionDialog : openAttemptDialog)(b.dataset.quickId);
 });
+quickEl.addEventListener('input', (e) => {
+  if (!e.target.matches('[data-quick-search]')) return;
+  const q = e.target.value.trim().toLowerCase();
+  quickEl.querySelectorAll('.quick-item').forEach((b) => (b.hidden = q !== '' && !b.dataset.name.includes(q)));
+});
 
 // Links like #/quick-log (from an app shortcut) open the picker over the right screen.
 function handleQuickRoute() {
-  const m = location.hash.match(/^#\/quick-(log|session)$/);
+  const m = location.hash.match(/^#\/quick-(log|session|weight)$/);
   if (!m) return false;
-  history.replaceState(null, '', m[1] === 'log' ? '#/' : '#/exercises');
+  history.replaceState(null, '', m[1] === 'session' ? '#/exercises' : m[1] === 'weight' ? '#/weight' : '#/');
   render();
-  openQuickLog(m[1] === 'log' ? 'attempt' : 'session');
+  openQuickLog(m[1] === 'session' ? 'session' : m[1] === 'weight' ? 'weight' : 'choose');
   return true;
 }
 
@@ -2117,11 +2158,10 @@ function render() {
   document.title = title;
   if (route.name === 'runmap' || route.name === 'run') mountMap(route);
   // One button for the thing you do most: log. It logs a session on Exercises and an attempt everywhere else.
-  const onExercises = route.name === 'exercises' || route.name === 'exercise';
-  const onWeight = route.name === 'weight';
+  // ＋ Log always asks what you're logging: Weight, Best or Exercise.
   addBtn.textContent = '＋ Log';
-  addBtn.setAttribute('aria-label', onWeight ? 'Log weight' : onExercises ? 'Log a session' : 'Log an attempt');
-  addBtn.hidden = onWeight ? false : onExercises ? !state.data.exercises.length : !state.data.activities.length;
+  addBtn.setAttribute('aria-label', 'Log weight, a Best or an exercise');
+  addBtn.hidden = false;
 }
 
 // ---------- weight ----------
@@ -4088,10 +4128,7 @@ view.addEventListener('pointerdown', onPressStart);
 
 addBtn.addEventListener('click', () => {
   const r = parseRoute();
-  if (r.name === 'weight') openWeightDialog();
-  else if (r.name === 'exercise') openSessionDialog(r.id);
-  else if (r.name === 'detail') openAttemptDialog(r.id);
-  else openQuickLog(r.name === 'exercises' ? 'session' : 'attempt');
+  openQuickLog('choose');
 });
 statusEl.addEventListener('click', () => {
   if (state.status === 'error' || state.status === 'pending' || state.status === 'offline') {
