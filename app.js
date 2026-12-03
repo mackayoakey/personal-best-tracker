@@ -345,7 +345,13 @@ function trendView(tr) {
 
 function greeting() {
   const h = new Date().getHours();
-  return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  return h < 5 ? 'Up Late' : h < 12 ? 'Good Morning' : h < 18 ? 'Good Afternoon' : 'Good Evening';
+}
+
+// A sun in the morning, a brighter sun in the afternoon, a moon in the evening and late at night.
+function greetingIcon() {
+  const h = new Date().getHours();
+  return h < 5 ? '🌙' : h < 12 ? '🌅' : h < 18 ? '☀️' : '🌙';
 }
 
 function tabsView(active) {
@@ -353,8 +359,8 @@ function tabsView(active) {
     `<a class="tab${active === key ? ' active' : ''}" href="${href}"${active === key ? ' aria-current="page"' : ''}><span class="tab-icon" aria-hidden="true">${icon}</span><span>${label}</span></a>`;
   return `<nav class="tabs" aria-label="Sections">
     ${tab('bests', '#/', '🏆', 'Bests')}
-    ${tab('running', '#/running', running.SPORTS[curSport()].icon.slice(0, 2), 'Strava')}
     ${tab('exercises', '#/exercises', '🏋️', 'Exercises')}
+    ${tab('running', '#/running', running.SPORTS[curSport()].icon.slice(0, 2), 'Strava')}
     ${tab('weight', '#/weight', '⚖️', 'Weight')}
   </nav>`;
 }
@@ -486,8 +492,7 @@ function dashboardView() {
   return `${tabsView('bests')}
     ${notice}
     <section class="hero">
-      <h1>${greeting()} 👋</h1>
-      <p class="sub">Your ${sum.year} so far</p>
+      <h1>${greeting()} ${greetingIcon()}</h1>
     </section>
     <section class="glance" aria-label="${sum.year} at a glance">
       <div><strong>${sum.goals ? `${sum.goalsReached}<small>/${sum.goals}</small>` : '—'}</strong><span>${sum.goals ? 'Goals reached' : 'No goals set'}</span></div>
