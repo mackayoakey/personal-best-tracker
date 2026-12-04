@@ -959,3 +959,6 @@ html, body { overflow-x: clip; }
 
 /* V36: Never Done It */
 .since .pb-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+/* V38: weight goal shows where it started and where it ends, not a percentage */
+.goal-range { display: flex; justify-content: space-between; margin: 4px 0 0; font-size: 0.85rem; color: var(--muted); }

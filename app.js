@@ -2329,14 +2329,19 @@ function weightGoalPanel(w, status) {
     default:
       line = `Keep logging. A projection needs at least 4 weigh-ins over 10 days in the last 4 weeks.${status.neededPerWeek ? ` Making ${fmtDate(g.date)} takes ${fmtDelta(status.neededPerWeek, unit)}/week.` : ''}`;
   }
+  // How far the trend has moved in the goal's direction, in the scale's own units (no percentages).
+  const moved = (weight.losing(g) ? g.startValue - status.current : status.current - g.startValue);
+  const movedText = status.state === 'reached' ? fmtW(Math.abs(g.target - g.startValue), unit) : moved > 0.05 ? fmtW(moved, unit) : '—';
+  const movedLabel = status.state === 'reached' ? `${dir === 'lose' ? 'lost' : 'gained'} in all` : moved < -0.05 ? `${dir === 'lose' ? 'up' : 'down'} ${fmtW(Math.abs(moved), unit)} since the start` : `${dir === 'lose' ? 'lost' : 'gained'} so far`;
   return `<section class="panel weight-goal">
     <div class="panel-head"><h2>🎯 Goal: ${fmtW(g.target, unit)}${g.date ? ` by ${fmtDate(g.date)}` : ''}</h2></div>
     <div class="goal-nums">
       <span><strong>${status.state === 'reached' ? 'Done' : fmtW(status.toGo, unit)}</strong><small>${status.state === 'reached' ? 'goal reached' : `to ${dir}`}</small></span>
-      <span><strong>${Math.round(status.progress * 100)}%</strong><small>of the way from ${g.startValue}</small></span>
+      <span><strong>${movedText}</strong><small>${movedLabel}</small></span>
       ${g.date && status.daysLeft > 0 && status.state !== 'reached' ? `<span><strong>${status.daysLeft}</strong><small>days left</small></span>` : ''}
     </div>
     <div class="progress"><span style="width:${(status.progress * 100).toFixed(1)}%"></span></div>
+    <div class="goal-range"><span>${fmtW(g.startValue, unit)}</span><span>${fmtW(g.target, unit)}</span></div>
     <p class="trend ${cls}">${esc(line)}</p>
     <div class="row-actions">
       ${status.state === 'reached' ? '<button class="btn primary small" type="button" data-action="weight-goal-new">Set a New Goal</button>' : ''}

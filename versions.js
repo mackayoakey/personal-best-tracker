@@ -1,6 +1,12 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V38',
+    date: '2026-12-04',
+    title: 'Weight goal without the percentage',
+    changes: ['The weight goal no longer shows a percent. It shows how many pounds you have lost (or gained) so far, how many are left, and the days left, with the bar labeled by where the goal started and where it ends.'],
+  },
+  {
     number: 'V37',
     date: '2026-12-04',
     title: 'How an exercise is loaded, and goal fixes',
