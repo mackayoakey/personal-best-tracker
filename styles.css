@@ -922,3 +922,37 @@ html, body { overflow-x: clip; }
 .status-chips .chip { align-items: center; line-height: 1; }
 .status-chips .chip .lvl.mini { margin: 0; position: relative; top: -1px; box-sizing: border-box; background-clip: padding-box; }
 .status-chips .chip .lvl.progress.mini { background: conic-gradient(var(--accent) 0 50%, transparent 50% 100%) center / 100% 100% no-repeat; }
+
+/* V34: calmer Best page, goal text, date picker, future goals */
+.detail-head { margin-bottom: 4px; }
+.detail-head h1 { margin: 0 0 2px; }
+.detail-actions { display: flex; gap: 10px; margin: 12px 0 4px; }
+.detail-actions .btn.primary { flex: 1; }
+.goal-panel .panel-head { margin-bottom: 10px; }
+.goal-hero, .goal-row { display: grid; gap: 2px; }
+.goal-main { font-weight: 700; color: var(--text); }
+.goal-main.big { font-size: 1.5rem; line-height: 1.2; }
+.goal-main.muted { color: var(--muted); font-weight: 600; }
+.goal-meta { font-size: 0.85rem; color: var(--muted); }
+.goal-hero.good .goal-main, .goal-row.good .goal-main { color: var(--cool); }
+.goal-hero + .progress { margin: 12px 0 6px; }
+.goal-row { margin: 10px 0 2px; }
+.goal-row .goal-main { font-size: 1.02rem; }
+.goal-panel .trend, .goal-panel .warn-note { margin: 10px 0 0; }
+.panel-sep { height: 1px; background: var(--line); margin: 14px 0 10px; }
+.goal-panel .since { margin: 0; }
+.future-list { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 8px; }
+.future-list li { display: grid; grid-template-columns: 52px 1fr auto auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.future-list li .sub { text-align: right; }
+.manage { margin: 18px 0 8px; color: var(--muted); }
+.manage summary { cursor: pointer; padding: 8px 2px; }
+.manage .row-actions { display: flex; gap: 10px; margin-top: 6px; }
+.panel .trend { margin: 4px 0 8px; }
+
+.datefield { display: grid; gap: 5px; }
+.dlg-form .dlabel { font-size: 0.9rem; color: var(--muted); }
+.datepick { display: grid; grid-template-columns: 1.1fr 0.8fr 1fr; gap: 8px; align-items: center; }
+.datepick[hidden] { display: none; }
+.datepick select { width: 100%; min-width: 0; }
+.datepick [data-dp-clear] { grid-column: 1 / -1; justify-self: start; }
+.date-today.picking { display: grid; justify-content: stretch; }

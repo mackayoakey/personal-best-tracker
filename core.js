@@ -282,25 +282,71 @@ export function goalBest(activity) {
   return best;
 }
 
-// When a new year starts, last year's goal moves into goalHistory with its outcome and the year starts with no goal.
+// When a new year starts, last year's goal moves into goalHistory with its outcome and the year starts with no goal,
+// unless a goal was already planned for that year (see futureGoals), which becomes the current goal.
 export function rolloverGoal(activity, today = todayISO()) {
   const year = currentYear(today);
   if (activity.target == null) {
     activity.goalYear = null;
-    return activity;
+  } else {
+    if (activity.goalYear == null) activity.goalYear = year;
+    if (activity.goalYear < year) {
+      refreshFlags(activity);
+      const entry = { year: activity.goalYear, target: activity.target, goalDate: activity.goalDate ?? null, reached: Boolean(activity.reachedGoal) };
+      activity.goalHistory = [...(activity.goalHistory ?? []).filter((h) => h.year !== entry.year), entry].sort((a, b) => b.year - a.year);
+      activity.target = null;
+      activity.goalDate = null;
+      activity.reachedGoal = false;
+      activity.goalYear = null;
+      activity.milestones = [];
+    }
   }
-  if (activity.goalYear == null) activity.goalYear = year;
-  if (activity.goalYear < year) {
-    refreshFlags(activity);
-    const entry = { year: activity.goalYear, target: activity.target, goalDate: activity.goalDate ?? null, reached: Boolean(activity.reachedGoal) };
-    activity.goalHistory = [...(activity.goalHistory ?? []).filter((h) => h.year !== entry.year), entry].sort((a, b) => b.year - a.year);
-    activity.target = null;
-    activity.goalDate = null;
-    activity.reachedGoal = false;
-    activity.goalYear = null;
-    activity.milestones = [];
-  }
+  promoteFutureGoals(activity, year);
   return activity;
+}
+
+// ---------- goals for later years ----------
+// Besides the current year's goal (target, goalYear, goalDate), an activity can hold goals planned for later years:
+// futureGoals = [{ year, target, goalDate }], oldest first. The Bests page only shows the current year's goal.
+
+export const futureGoalList = (activity) => (Array.isArray(activity.futureGoals) ? activity.futureGoals : []);
+
+export function futureGoalFor(activity, year) {
+  return futureGoalList(activity).find((g) => g.year === year) ?? null;
+}
+
+export function setFutureGoal(activity, { year, target, goalDate = null }) {
+  const rest = futureGoalList(activity).filter((g) => g.year !== year);
+  activity.futureGoals = [...rest, { year, target, goalDate: goalDate ?? null }].sort((a, b) => a.year - b.year);
+  return activity;
+}
+
+export function removeFutureGoal(activity, year) {
+  activity.futureGoals = futureGoalList(activity).filter((g) => g.year !== year);
+  return activity;
+}
+
+// A planned goal whose year has come becomes the current goal. A planned goal for a year that already passed
+// is archived with its outcome. A planned goal for a year that already has a current goal is dropped.
+function promoteFutureGoals(activity, year) {
+  const keep = [];
+  for (const g of futureGoalList(activity)) {
+    if (g.year > year) keep.push(g);
+    else if (g.year === year) {
+      if (activity.target == null) {
+        activity.target = g.target;
+        activity.goalDate = g.goalDate ?? null;
+        activity.goalYear = year;
+        activity.reachedGoal = false;
+        activity.milestones = [];
+        refreshFlags(activity);
+      }
+    } else {
+      const reached = newAttempts(activity).some((t) => yearOf(t.date) === g.year && meetsTarget(t.result, g.target, activity.direction));
+      activity.goalHistory = [...(activity.goalHistory ?? []).filter((h) => h.year !== g.year), { year: g.year, target: g.target, goalDate: g.goalDate ?? null, reached }].sort((a, b) => b.year - a.year);
+    }
+  }
+  activity.futureGoals = keep;
 }
 
 // An activity marked "no Personal Best for now" gets one when a year ends: the best result from the years before
@@ -360,7 +406,7 @@ export function projectedDate(activity, today = todayISO()) {
   return new Date(Math.round(x) * DAY_MS).toISOString().slice(0, 10);
 }
 
-// Flags only switch on. Track-only activities never have goal flags.
+// "Beaten" (Personal Best) only switches on. Track-only activities never have goal flags.
 // "Beaten" means a new attempt beat the Old Best. "Reached goal" means an attempt this goal year reached the year goal.
 export function refreshFlags(activity) {
   if (activity.trackOnly) {
@@ -369,9 +415,9 @@ export function refreshFlags(activity) {
     return activity;
   }
   if (oldBestStatus(activity).beaten) activity.beaten = true;
-  if (activity.target != null && goalAttempts(activity).some((t) => meetsTarget(t.result, activity.target, activity.direction))) {
-    activity.reachedGoal = true;
-  }
+  // "Reached" always follows the current target: it is on only while an attempt this year meets it.
+  // (It used to stay on once set, so raising the target left a goal showing as reached.)
+  activity.reachedGoal = activity.target != null && goalAttempts(activity).some((t) => meetsTarget(t.result, activity.target, activity.direction));
   return activity;
 }
 
@@ -450,6 +496,20 @@ export function roundToSecond(v, unit) {
 export function inputText(v, unit) {
   if (v === null || v === undefined || v === '') return '';
   return isTimeUnit(unit) ? formatValue(v, unit) : String(v);
+}
+
+// A goal for one year: { year, target, goalDate }. The goal date, when given, has to fall in that year.
+export function parseGoalInput(raw, unit, today = todayISO()) {
+  const now = currentYear(today);
+  const year = Number(raw.year) || now;
+  if (!Number.isInteger(year) || year < now) return { error: 'Pick this year or a later one.' };
+  const targetP = parseValue(raw.target, normalizeUnit(unit));
+  if (targetP.error) return { error: `Target: ${targetP.error}` };
+  if (targetP.value === null) return { error: 'Enter a target number.' };
+  const goalDate = blank(raw.goalDate) ? null : raw.goalDate;
+  if (goalDate && !isISODate(goalDate)) return { error: 'Goal date is not valid.' };
+  if (goalDate && yearOf(goalDate) !== year) return { error: `The goal date must be in ${year}, because this is your ${year} goal.` };
+  return { value: { year, target: targetP.value, goalDate } };
 }
 
 export function parseActivityInput(raw) {
@@ -1052,19 +1112,24 @@ export function normalizeData(raw, today = todayISO()) {
     noOldBest: Boolean(a.noOldBest) && !a.startBest,
     target: a.target ?? null,
     goalDate: a.goalDate ?? null,
-    trackOnly: Boolean(a.trackOnly),
+    trackOnly: false, // "Just track" was dropped (V34): every Best works the same, and the goal is optional
     beaten: Boolean(a.beaten),
     reachedGoal: Boolean(a.reachedGoal),
     goalYear: a.target != null ? Number(a.goalYear) || currentYear(today) : null,
     goalHistory: (Array.isArray(a.goalHistory) ? a.goalHistory : [])
       .filter((h) => h && Number.isFinite(Number(h.year)) && Number.isFinite(Number(h.target)))
       .map((h) => ({ year: Number(h.year), target: Number(h.target), goalDate: h.goalDate ?? null, reached: Boolean(h.reached) })),
+    futureGoals: (Array.isArray(a.futureGoals) ? a.futureGoals : [])
+      .filter((g) => g && Number.isInteger(Number(g.year)) && Number.isFinite(Number(g.target)))
+      .map((g) => ({ year: Number(g.year), target: Number(g.target), goalDate: g.goalDate ?? null }))
+      .sort((x, y) => x.year - y.year),
     archived: Boolean(a.archived),
     milestones: (Array.isArray(a.milestones) ? a.milestones : []).map(Number).filter(Number.isFinite),
   }));
   for (const a of activities) {
     rolloverGoal(a, today);
     rolloverOldBest(a, today);
+    refreshFlags(a);
   }
 
   const ideas = Array.isArray(raw.ideas)
