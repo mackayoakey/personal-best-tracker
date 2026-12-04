@@ -573,6 +573,8 @@ const metTarget = (activity) =>
 // beatOld (first time beating the Old Best), target (first time reaching the year goal), milestone (a value),
 // personalBest (a new all-time best), yearBest (a new best for that attempt's year).
 export function addAttempt(activity, input) {
+  // "Never done it": the very first attempt counts as a Personal Best, even though nothing came before it.
+  const first = Boolean(activity.neverDone) && !activity.startBest && activity.attempts.length === 0;
   const before = {
     best: currentBest(activity),
     beaten: oldBestStatus(activity).beaten,
@@ -597,10 +599,11 @@ export function addAttempt(activity, input) {
     target: !before.met && metTarget(activity),
     beatOld: !before.beaten && oldBestStatus(activity).beaten,
     milestone: newlyReached.length ? newlyReached[newlyReached.length - 1].value : null,
-    personalBest: Boolean(before.best) && after.attemptId === attempt.id,
-    yearBest: Boolean(before.yb) && ybAfter?.attemptId === attempt.id,
+    firstEver: first,
+    personalBest: (Boolean(before.best) || first) && after.attemptId === attempt.id,
+    yearBest: (Boolean(before.yb) || first) && ybAfter?.attemptId === attempt.id,
   };
-  const newRecord = Boolean(before.best) && after.attemptId === attempt.id;
+  const newRecord = (Boolean(before.best) || first) && after.attemptId === attempt.id;
   return { attempt, newRecord, events };
 }
 
@@ -1110,6 +1113,7 @@ export function normalizeData(raw, today = todayISO()) {
     attempts: Array.isArray(a.attempts) ? a.attempts : [],
     startBest: a.startBest ?? null,
     noOldBest: Boolean(a.noOldBest) && !a.startBest,
+    neverDone: Boolean(a.neverDone) && !a.startBest,
     target: a.target ?? null,
     goalDate: a.goalDate ?? null,
     trackOnly: false, // "Just track" was dropped (V34): every Best works the same, and the goal is optional
@@ -1194,9 +1198,9 @@ export function standing(activity, today = todayISO()) {
   let recordGap = null;
   if (activity.beaten) record = 'beaten';
   else if (pb && pb.source === 'attempt' && yearOf(pb.date) === year && attempted) {
-    // Only a "new" best when there was something earlier to beat.
+    // Only a "new" best when there was something earlier to beat, unless it was marked as never done before.
     const earlier = bestBefore(activity, findAttempt(activity, pb.attemptId));
-    if (earlier !== null) record = 'new';
+    if (earlier !== null || activity.neverDone) record = 'new';
   }
   if (!record && yb && pb && isBetter(pb.value, yb.value, activity.direction)) {
     record = 'gap';
