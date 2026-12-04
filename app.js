@@ -252,24 +252,15 @@ function daysText(left) {
 }
 
 function targetText(a) {
-  if (a.trackOnly) return 'No goal';
   if (a.target == null) return 'Not set yet';
   return fmtValue(a.target, a.unit);
 }
 
 function badges(a) {
   const items = [];
-  if (a.trackOnly) items.push('📈 Track Only');
   if (a.beaten) items.push('🏆 Personal Best Beaten');
   if (a.reachedGoal) items.push(`🎯 ${core.goalYear(a)} Goal Reached`);
   return items.map((t) => `<span class="badge">${t}</span>`).join('');
-}
-
-function progressView(prog, a) {
-  const pct = Math.round(prog.fraction * 100);
-  return `
-    <div class="progress" role="img" aria-label="${pct} percent of the way to your ${core.goalYear(a)} goal"><span style="width:${pct}%"></span></div>
-    <p class="sub">${prog.met ? `${core.goalYear(a)} goal reached 🎉` : `${fmtValue(Number(prog.gap.toFixed(4)), a.unit)} to your ${core.goalYear(a)} goal`}</p>`;
 }
 
 // Shown when the target is already behind the starting record: usually "lower or higher is better" is the wrong way round.
@@ -520,7 +511,7 @@ function dashboardView() {
 }
 
 function goalButtonLabel(a) {
-  return a.trackOnly || a.target == null ? '🎯 Set a Goal' : '🎯 Edit Goal';
+  return a.target == null ? '🎯 Set a Goal' : '🎯 Edit Goal';
 }
 
 // Personal Best, this year's Best, and this year's Goal side by side.
@@ -528,7 +519,7 @@ function recordStats(a, left, withDates = true, editable = false) {
   const year = core.currentYear();
   const pb = core.personalBest(a);
   const yb = core.yearBest(a, year);
-  const target = a.trackOnly ? 'None' : a.target == null ? '—' : fmtValueHTML(a.target, a.unit);
+  const target = a.target == null ? '—' : fmtValueHTML(a.target, a.unit);
   // On an activity's page, the Personal Best and year Best tiles can be tapped to change them (including a past result).
   const tapAttr = (action) => (editable ? ` class="tap-stat" data-action="${action}" data-id="${a.id}" role="button" tabindex="0"` : '');
   const cols = [
@@ -579,16 +570,28 @@ function gapText(gap, a) {
   return fmtValue(Number(gap.toFixed(4)), a.unit);
 }
 
-// The goal line: reached, how far to go, or not started.
-function goalLineText(a, st, today) {
+// The goal line, in two parts so it never reads as one long cramped sentence:
+// main (what is left) and meta (the details: which goal, how long is left).
+function goalParts(a, st, today) {
   const g = st.goal;
-  if (!g) return '';
+  if (!g) return null;
   const left = core.goalDaysLeft(a, today);
-  const days = left !== null && !g.reached ? ` · ${daysText(left)}` : '';
-  if (g.reached) return `🎯 ${st.year} goal of ${fmtValue(g.target, a.unit)} reached`;
-  if (!g.attempted) return `🎯 Goal ${fmtValue(g.target, a.unit)} · no attempts in ${st.year} yet${days}`;
-  const next = core.milestoneStatus(a).next;
-  return `🎯 ${gapText(g.gap, a)} to your ${st.year} goal of ${fmtValue(g.target, a.unit)}${next ? ` · next stop ${fmtValue(next.value, a.unit)}` : ''}${days}`;
+  const days = left !== null && !g.reached ? daysText(left) : '';
+  const target = fmtValue(g.target, a.unit);
+  if (g.reached) return { main: 'Goal reached 🎉', meta: [`${st.year} goal ${target}`], reached: true };
+  if (!g.attempted) return { main: `Goal ${target}`, meta: [`No attempts in ${st.year} yet`, days], reached: false };
+  return { main: `${gapText(g.gap, a)} to go`, meta: [`${st.year} goal ${target}`, days], reached: false };
+}
+
+const goalLineText = (a, st, today) => {
+  const p = goalParts(a, st, today);
+  return p ? `🎯 ${[p.main, p.meta.find(Boolean)].filter(Boolean).join(' · ')}` : '';
+};
+
+function goalRowHTML(a, st, today) {
+  const p = goalParts(a, st, today);
+  if (!p) return '';
+  return `<div class="goal-row${p.reached ? ' good' : ''}"><span class="goal-main">🎯 ${p.main}</span><span class="goal-meta">${p.meta.filter(Boolean).join(' · ')}</span></div>`;
 }
 
 // The record line: beat it, a new best this year, or how far this year's best is behind it.
@@ -604,7 +607,6 @@ function headlineText(a, st, today) {
   if (st.goal) return goalLineText(a, st, today);
   const rec = recordLineText(a, st);
   if (rec) return rec;
-  if (a.trackOnly) return st.attempted ? `Tracking · ${st.year} best ${fmtValue(st.yearBest.value, a.unit)}` : `Tracking · no attempts in ${st.year} yet`;
   return st.attempted ? `Logged in ${st.year} · no goal set` : `No attempts in ${st.year} yet`;
 }
 
@@ -614,7 +616,7 @@ function miniStats(a) {
   const year = core.currentYear();
   const pb = core.personalBest(a);
   const yb = core.yearBest(a, year);
-  const target = a.trackOnly ? 'None' : a.target == null ? '—' : fmtValueHTML(a.target, a.unit);
+  const target = a.target == null ? '—' : fmtValueHTML(a.target, a.unit);
   const cells = [
     `<div><span class="label">Personal Best</span><span class="value">${pb ? fmtValueHTML(pb.value, a.unit) : '—'}</span></div>`,
     `<div><span class="label">${year} Best</span><span class="value">${yb ? fmtValueHTML(yb.value, a.unit) : '—'}</span></div>`,
@@ -628,19 +630,16 @@ function cardView(a, today) {
   const prog = core.progress(a);
   const tr = core.trend(a);
   const pct = prog ? Math.round(prog.fraction * 100) : 0;
-  const goalLine = st.goal
-    ? goalLineText(a, st, today)
-    : a.trackOnly
-      ? ''
-      : `No ${st.year} goal. <button class="link" type="button" data-action="set-goal" data-id="${a.id}">Set one</button>`;
+  const goalBlock = st.goal ? goalRowHTML(a, st, today) : '';
+  const noGoal = st.goal ? '' : `No ${st.year} goal. <button class="link" type="button" data-action="set-goal" data-id="${a.id}">Set one</button>`;
   const recordLine = recordLineText(a, st);
   const spark =
     tr.status === 'none'
       ? ''
       : sparkline(tr, {
-          target: a.trackOnly ? null : a.target,
+          target: a.target,
           start: core.oldBest(a)?.value ?? null,
-          goalDay: a.goalDate && !a.trackOnly ? core.dayNumber(a.goalDate) : null,
+          goalDay: a.goalDate ? core.dayNumber(a.goalDate) : null,
         });
   return `
     <article class="card compact lvl-${st.level}" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
@@ -652,8 +651,9 @@ function cardView(a, today) {
         </div>
         ${miniStats(a)}
         ${prog && st.attempted ? `<div class="progress thin${st.goal?.reached ? ' done' : ''}" role="img" aria-label="${pct} percent of the way to your goal"><span style="width:${pct}%"></span></div>` : ''}
+        ${goalBlock}
         <ul class="card-lines">
-          ${goalLine ? `<li class="${st.goal?.reached ? 'good' : ''}">${goalLine}</li>` : ''}
+          ${noGoal ? `<li>${noGoal}</li>` : ''}
           ${recordLine ? `<li class="${st.record === 'gap' ? '' : 'good'}">${recordLine}</li>` : ''}
           ${!st.attempted && !st.goal && !recordLine ? `<li class="muted">No attempts in ${st.year} yet</li>` : ''}
         </ul>
@@ -723,72 +723,63 @@ function detailView(a) {
     )
     .join('');
 
+  const st = core.standing(a, today);
+  const goalHero = (() => {
+    if (a.target == null) {
+      return `<p class="goal-main big muted">No ${year} goal yet</p><p class="sub">Goals are optional. Pick a target to beat this year and see your progress toward it.</p>`;
+    }
+    const gp = goalParts(a, st, today);
+    const meta = [`${a.direction === 'lower' ? 'Lower' : 'Higher'} is better`, a.goalDate ? `by ${fmtDate(a.goalDate)}` : '', !a.reachedGoal && left !== null ? daysText(left) : ''].filter(Boolean);
+    return `<div class="goal-hero${a.reachedGoal ? ' good' : ''}"><span class="goal-main big">${gp.main}</span><span class="goal-meta">${st.goal.attempted ? `Goal ${fmtValue(a.target, a.unit)}` : `No attempts in ${year} yet`} · ${meta.join(' · ')}</span></div>
+      ${prog ? `<div class="progress${a.reachedGoal ? ' done' : ''}" role="img" aria-label="${Math.round(prog.fraction * 100)} percent of the way to your ${year} goal"><span style="width:${Math.round(prog.fraction * 100)}%"></span></div>` : ''}`;
+  })();
+  const future = core.futureGoalList(a);
+
   return `
     <nav class="crumbs"><a href="#/">← All Activities</a></nav>
     <header class="detail-head">
       <div>
         <h1>${esc(a.name)}</h1>
         <p class="sub">${a.direction === 'lower' ? 'Lower is better' : 'Higher is better'}${a.unit ? ` · ${esc(a.unit)}` : ''}</p>
-        <div class="badges">${badges(a)}</div>
-      </div>
-      <div class="row-actions">
-        <button class="btn" data-action="edit-activity" data-id="${a.id}">✏️ Edit Activity</button>
-        <button class="btn" data-action="archive-activity" data-id="${a.id}">Archive</button>
-        <button class="btn danger" data-action="delete-activity" data-id="${a.id}">Delete</button>
+        ${badges(a) ? `<div class="badges">${badges(a)}</div>` : ''}
       </div>
     </header>
+    <div class="detail-actions">
+      <button class="btn primary" data-action="log" data-id="${a.id}">＋ Log Attempt</button>
+      <button class="btn" data-action="edit-activity" data-id="${a.id}">✏️ Edit</button>
+    </div>
 
-    <section class="stats big${recordStats(a, left).three ? ' three' : ''}">${recordStats(a, left, true, true).html.replace(/<span class="sub">(\d+ days? to go|Goal date is today|\d+ days? past goal date)<\/span>/, `<span class="sub">$1 · ${a.goalDate ? fmtDate(a.goalDate) : ''}</span>`)}</section>
+    <section class="stats big three">${recordStats(a, left, false, true).html}</section>
     <p class="sub tap-hint">Tap Personal Best or ${year} Best to change it, or to add one you set earlier.</p>
-    ${oldBestLine(a)}
-    ${directionNotice(a)}
-    ${prog ? progressView(prog, a) : ''}
-    ${trendView(tr)}
-    ${paceView(a)}
 
     <section class="panel goal-panel">
       <div class="panel-head">
         <h2>🎯 ${year} Goal</h2>
         <button class="btn small" data-action="set-goal" data-id="${a.id}">${goalButtonLabel(a).replace('🎯 ', '')}</button>
       </div>
-      <p class="sub">${
-        a.trackOnly
-          ? 'This activity is track only, so there is no goal. Set a goal any time to start chasing one.'
-          : a.target == null
-            ? `No ${year} goal yet. Pick a target to beat this year and see your progress toward it.`
-            : `Working toward ${fmtValue(a.target, a.unit)} in ${year}${a.goalDate ? `, by ${fmtDate(a.goalDate)}` : ''}. You can change it any time.`
-      }</p>
+      ${goalHero}
+      ${directionNotice(a)}
+      ${paceView(a)}
+      <div class="panel-sep"></div>
+      ${oldBestLine(a)}
     </section>
 
-    ${
-      past.length
-        ? `<section class="panel"><h2>📅 Past Years</h2>
-      <ul class="year-list">${past
-        .map(
-          (y) =>
-            `<li><strong>${y.year}</strong><span>${y.best ? fmtValue(y.best.value, a.unit) : '—'}</span><span class="sub">${y.goal ? `Goal ${fmtValue(y.goal.target, a.unit)} · ${y.goal.reached ? 'reached 🎯' : 'not reached'}` : 'No goal'}</span></li>`,
-        )
-        .join('')}</ul></section>`
-        : ''
-    }
-
-    ${
-      ms.rows.length
-        ? `<section class="panel"><h2>⭐ Milestones</h2>
-      <p class="sub">${ms.next ? `Next up: ${fmtValue(ms.next.value, a.unit)}` : 'All milestones reached. Nice work.'}</p>
-      <div class="ms-row">${ms.rows.map((r) => `<span class="ms${r.reached ? ' done' : r === ms.next ? ' next' : ''}">${r.reached ? '✓ ' : ''}${fmtValue(r.value, a.unit)}</span>`).join('')}</div></section>`
-        : ''
-    }
-
     <section class="panel">
-      <h2>＋ Log an Attempt</h2>
-      <form class="attempt-form" data-form="attempt-new" data-id="${a.id}">
-        <label>Result${a.unit ? ` (${esc(a.unit)})` : ''}${valueInputHTML('result', a.unit, '', true)}${core.isTimeUnit(a.unit) ? `<small>${esc(core.timeHelp(a.unit))}</small>` : ''}</label>
-        ${todayDateHTML()}
-        <label>Notes<textarea name="notes" rows="2" placeholder="Optional"></textarea></label>
-        <details class="wide tags-details"><summary>Add Tags</summary>${tagsFieldHTML([])}</details>
-        <button class="btn primary wide" type="submit">Log Attempt</button>
-      </form>
+      <div class="panel-head">
+        <h2>🗓️ Future Goals</h2>
+        <button class="btn small" data-action="add-future-goal" data-id="${a.id}">＋ Add</button>
+      </div>
+      ${
+        future.length
+          ? `<ul class="future-list">${future
+              .map(
+                (g) =>
+                  `<li><strong>${g.year}</strong><span>${fmtValue(g.target, a.unit)}</span><span class="sub">${g.goalDate ? `by ${fmtDate(g.goalDate)}` : 'No date'}</span><button class="link" type="button" data-action="edit-future-goal" data-id="${a.id}" data-year="${g.year}">Edit</button></li>`,
+              )
+              .join('')}</ul>`
+          : ''
+      }
+      <p class="sub">${future.length ? '' : 'Plan ahead with a goal for next year or later. '}The Bests page only shows ${year}’s goal. A planned goal starts on January 1 of its year.</p>
     </section>
 
     <section class="panel">
@@ -796,7 +787,8 @@ function detailView(a) {
         <h2>📈 Trend</h2>
         <div class="chips"><button type="button" class="chip${range === 'year' ? ' active' : ''}" data-action="chart-range" data-range="year">This Year</button><button type="button" class="chip${range === 'all' ? ' active' : ''}" data-action="chart-range" data-range="all">All Time</button></div>
       </div>
-      ${range === 'year' && a.goalDate && !a.trackOnly ? '<p class="sub">The dotted vertical line is your goal date.</p>' : ''}
+      ${trendView(tr)}
+      ${range === 'year' && a.goalDate ? '<p class="sub">The dotted vertical line is your goal date.</p>' : ''}
       ${chartView(a, chartTr, range)}
     </section>
 
@@ -810,9 +802,37 @@ function detailView(a) {
               .join('')}</div>`
           : ''
       }
-      ${history.length ? `<ul class="attempts">${rows}</ul>` : allHistory.length ? '<p class="sub">No attempts with that tag.</p>' : '<p class="sub">No attempts yet. Log your first one above.</p>'}
+      ${history.length ? `<ul class="attempts">${rows}</ul>` : allHistory.length ? '<p class="sub">No attempts with that tag.</p>' : '<p class="sub">No attempts yet. Tap Log Attempt to add your first.</p>'}
       ${a.startBest ? `<p class="sub start-line">Personal Best entered: ${fmtValue(a.startBest.value, a.unit)} on ${fmtDate(a.startBest.date)}</p>` : ''}
-    </section>`;
+    </section>
+
+    ${
+      ms.rows.length
+        ? `<section class="panel"><h2>⭐ Milestones</h2>
+      <p class="sub">${ms.next ? `Next up: ${fmtValue(ms.next.value, a.unit)}` : 'All milestones reached. Nice work.'}</p>
+      <div class="ms-row">${ms.rows.map((r) => `<span class="ms${r.reached ? ' done' : r === ms.next ? ' next' : ''}">${r.reached ? '✓ ' : ''}${fmtValue(r.value, a.unit)}</span>`).join('')}</div></section>`
+        : ''
+    }
+
+    ${
+      past.length
+        ? `<section class="panel"><h2>📅 Past Years</h2>
+      <ul class="year-list">${past
+        .map(
+          (y) =>
+            `<li><strong>${y.year}</strong><span>${y.best ? fmtValue(y.best.value, a.unit) : '—'}</span><span class="sub">${y.goal ? `Goal ${fmtValue(y.goal.target, a.unit)} · ${y.goal.reached ? 'reached 🎯' : 'not reached'}` : 'No goal'}</span></li>`,
+        )
+        .join('')}</ul></section>`
+        : ''
+    }
+
+    <details class="manage">
+      <summary>More</summary>
+      <div class="row-actions">
+        <button class="btn" data-action="archive-activity" data-id="${a.id}">Archive</button>
+        <button class="btn danger" data-action="delete-activity" data-id="${a.id}">Delete</button>
+      </div>
+    </details>`;
 }
 
 // ---------- exercises ----------
@@ -2476,8 +2496,91 @@ function removeWeightGoal() {
 // New logs default to today. The date shows as one line ("Today · Change") instead of a box to fill in.
 // The hidden date is refreshed to the real today when the form is saved, so a form left open overnight still logs today.
 function todayDateHTML(name = 'date') {
-  return `<div class="date-today" data-date-today><span class="date-today-label">📅 <strong>Today</strong> <span class="sub">${fmtDate(core.todayISO())}</span></span><button type="button" class="link" data-date-change>Change</button><input type="date" name="${name}" required value="${core.todayISO()}" data-auto-today hidden aria-label="Date"></div>`;
+  const now = core.currentYear();
+  return `<div class="date-today" data-date-today><span class="date-today-label">📅 <strong>Today</strong> <span class="sub">${fmtDate(core.todayISO())}</span></span><button type="button" class="link" data-date-change>Change</button>${datePickHTML(name, core.todayISO(), { auto: true, hidden: true, minYear: now - 40, maxYear: now })}</div>`;
 }
+
+// A date is picked with three drop-downs (month, day, year), so each part is one tap and nothing has to be reopened.
+// A hidden box with the field's name holds the finished date (yyyy-mm-dd), or nothing while it is blank.
+const PICK_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const daysInMonth = (y, m) => new Date(y, m, 0).getDate();
+
+function datePickHTML(name, value = '', { auto = false, optional = false, hidden = false, minYear, maxYear, defaultYear } = {}) {
+  const now = core.currentYear();
+  const [vy, vm, vd] = value && core.isISODate(value) ? value.split('-').map(Number) : [null, null, null];
+  const lo = Math.min(minYear ?? now - 30, vy ?? 9999, defaultYear ?? 9999);
+  const hi = Math.max(maxYear ?? now + 10, vy ?? 0, defaultYear ?? 0);
+  const opt = (v, label, on) => `<option value="${v}"${on ? ' selected' : ''}>${label}</option>`;
+  const months = [opt('', 'Month', false), ...PICK_MONTHS.map((n, i) => opt(i + 1, n, vm === i + 1))].join('');
+  const days = [opt('', 'Day', false), ...Array.from({ length: vy && vm ? daysInMonth(vy, vm) : 31 }, (_, i) => opt(i + 1, i + 1, vd === i + 1))].join('');
+  const years = [opt('', 'Year', false), ...Array.from({ length: hi - lo + 1 }, (_, i) => opt(lo + i, lo + i, vy === lo + i))].join('');
+  return `<div class="datepick" data-datepick${defaultYear ? ` data-default-year="${defaultYear}"` : ''}${hidden ? ' hidden' : ''}>
+    <input type="hidden" name="${name}" value="${esc(value ?? '')}"${auto ? ' data-auto-today' : ''}>
+    <select data-dp="m" aria-label="Month">${months}</select><select data-dp="d" aria-label="Day">${days}</select><select data-dp="y" aria-label="Year">${years}</select>
+    ${optional ? `<button type="button" class="link" data-dp-clear${vy ? '' : ' hidden'}>Clear</button>` : ''}
+  </div>`;
+}
+
+// Puts a date picker's drop-downs in step with its hidden box (used after a draft or a script sets the date).
+function syncDatePick(box) {
+  if (!box) return;
+  const hidden = box.querySelector('input[type=hidden]');
+  const [m, d, y] = ['m', 'd', 'y'].map((k) => box.querySelector(`[data-dp=${k}]`));
+  const ok = core.isISODate(hidden.value);
+  const [vy, vm, vd] = ok ? hidden.value.split('-').map(Number) : ['', '', ''];
+  if (ok && ![...y.options].some((o) => o.value === String(vy))) y.append(new Option(vy, vy));
+  y.value = String(vy);
+  m.value = String(vm);
+  fillDays(box);
+  d.value = String(vd);
+  box.querySelector('[data-dp-clear]')?.toggleAttribute('hidden', !ok);
+}
+
+function fillDays(box) {
+  const m = box.querySelector('[data-dp=m]');
+  const d = box.querySelector('[data-dp=d]');
+  const y = box.querySelector('[data-dp=y]');
+  const dim = y.value && m.value ? daysInMonth(Number(y.value), Number(m.value)) : 31;
+  const cur = d.value;
+  d.innerHTML = `<option value="">Day</option>${Array.from({ length: dim }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}`;
+  d.value = cur ? String(Math.min(Number(cur), dim)) : '';
+}
+
+// Picking any part fills in the rest with sensible values, so there is never a half-finished date.
+document.addEventListener(
+  'change',
+  (e) => {
+    const sel = e.target.closest?.('[data-datepick] select');
+    if (!sel) return;
+    const box = sel.closest('[data-datepick]');
+    const hidden = box.querySelector('input[type=hidden]');
+    const [m, d, y] = ['m', 'd', 'y'].map((k) => box.querySelector(`[data-dp=${k}]`));
+    if (m.value || d.value || y.value) {
+      const [ty, tm] = core.todayISO().split('-').map(Number);
+      const fixedYear = Number(box.dataset.defaultYear) || null;
+      if (!y.value) y.value = String(fixedYear ?? ty);
+      if (!m.value) m.value = String(fixedYear && fixedYear !== ty ? 1 : tm);
+      if (!d.value) d.value = '1';
+    }
+    fillDays(box);
+    const done = y.value && m.value && d.value;
+    hidden.value = done ? `${y.value}-${String(m.value).padStart(2, '0')}-${String(d.value).padStart(2, '0')}` : '';
+    hidden.removeAttribute('data-auto-today');
+    box.querySelector('[data-dp-clear]')?.toggleAttribute('hidden', !done);
+    hidden.dispatchEvent(new Event('input', { bubbles: true }));
+  },
+  true,
+);
+document.addEventListener('click', (e) => {
+  const clear = e.target.closest?.('[data-dp-clear]');
+  if (!clear) return;
+  const box = clear.closest('[data-datepick]');
+  box.querySelector('input[type=hidden]').value = '';
+  box.querySelectorAll('select').forEach((x) => (x.value = ''));
+  fillDays(box);
+  clear.hidden = true;
+  box.querySelector('input[type=hidden]').dispatchEvent(new Event('input', { bubbles: true }));
+});
 
 function fieldHTML(f) {
   const html = fieldInner(f);
@@ -2511,6 +2614,7 @@ function applyUnitHints(form) {
     el.inputMode = time ? 'text' : 'decimal';
     el.placeholder = valuePlaceholder(unit);
   });
+  form.querySelectorAll('.dir-hint').forEach((el) => (el.hidden = !time));
   form.querySelectorAll('.time-hint').forEach((el) => {
     el.hidden = !time;
     if (time) el.textContent = core.timeHelp(unit);
@@ -2519,6 +2623,9 @@ function applyUnitHints(form) {
 
 function fieldInner(f) {
   if (f.type === 'date' && f.today) return todayDateHTML(f.name);
+  if (f.type === 'date') {
+    return `<div class="datefield"><span class="dlabel">${esc(f.label)}</span>${datePickHTML(f.name, f.value ?? '', { optional: !f.required, minYear: f.minYear, maxYear: f.maxYear, defaultYear: f.defaultYear })}${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</div>`;
+  }
   if (f.type === 'tags') return tagsFieldHTML(f.value ?? []);
   if (f.type === 'action') return `<button type="button" class="btn small" data-field-action="${f.id}">${esc(f.label)}</button>`;
   if (f.type === 'value') {
@@ -2558,7 +2665,7 @@ function fieldInner(f) {
   }
   if (f.type === 'select') {
     const options = f.options.map(([v, l]) => `<option value="${v}" ${f.value === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
-    return `<label>${esc(f.label)}<select name="${f.name}">${options}</select></label>`;
+    return `<label>${esc(f.label)}<select name="${f.name}">${options}</select>${f.hint ? `<small${f.hintTime ? ' class="dir-hint"' : ''}>${esc(f.hint)}</small>` : ''}</label>`;
   }
   if (f.type === 'textarea') {
     return `<label>${esc(f.label)}<textarea name="${f.name}" rows="${f.rows ?? 3}" ${f.readonly ? 'readonly' : ''}>${esc(f.value ?? '')}</textarea></label>`;
@@ -2820,6 +2927,7 @@ function restoreDraft() {
   if (v.dateAuto === false && v.date) {
     form.querySelector('[data-date-change]')?.click();
     setVal('input[name=date]', v.date);
+    syncDatePick(form.querySelector('[data-datepick]'));
   }
   if (Array.isArray(v.sets) && form.querySelector('[data-sets-list]')) {
     const list = form.querySelector('[data-sets-list]');
@@ -2872,30 +2980,22 @@ function activityFields(a) {
       label: 'What Counts as Better?',
       value: a?.direction ?? 'higher',
       options: [
-        ['higher', 'A higher number (weight, distance, reps)'],
-        ['lower', 'A lower number (time, like a sprint)'],
+        ['higher', 'Higher or longer is better'],
+        ['lower', 'Lower or shorter is better'],
       ],
+      hint: 'Racing the clock? Pick lower or shorter. Holding as long as you can, like a dead hang? Pick higher or longer.',
+      hintTime: true,
     },
-    { type: 'section', title: '2 · Goal', note: `Your goal for ${core.currentYear()}. Choose now, or switch later with the Set a Goal button.` },
-    {
-      name: 'mode',
-      type: 'segmented',
-      value: a?.trackOnly ? 'track' : 'goal',
-      options: [
-        ['goal', '🎯 Set a Goal', 'Chase a target number'],
-        ['track', '📈 Just Track It', 'Log attempts, no target'],
-      ],
-    },
+    { type: 'section', title: '2 · Goal (Optional)', note: `A target to beat in ${core.currentYear()}. Skip it for now and add one any time from the Best’s page.` },
     {
       name: 'target',
       type: 'value',
       unit: a?.unit ?? '',
       label: `${core.currentYear()} Goal`,
       value: core.inputText(a?.target, a?.unit),
-      hint: `Optional. A target to beat this year, for example 185 when your best is 170. Beating your Personal Best is its own goal.`,
-      when: 'goal',
+      hint: `A target to beat this year, for example 185 when your best is 170. Beating your Personal Best is its own goal.`,
     },
-    { name: 'goalDate', type: 'date', label: 'Goal Date', value: a?.goalDate ?? '', hint: `Optional deadline, in ${core.currentYear()}.`, when: 'goal' },
+    { name: 'goalDate', type: 'date', label: 'Goal Date', value: a?.goalDate ?? '', hint: `Optional deadline, in ${core.currentYear()}.`, minYear: core.currentYear(), maxYear: core.currentYear(), defaultYear: core.currentYear() },
   ];
 }
 
@@ -2907,7 +3007,7 @@ function openActivityDialog(id = null) {
     submitLabel: existing ? 'Save Changes' : 'Create Activity',
     onSubmit: (raw) => {
       const unit = comboValue(raw, 'unit');
-      const { error, value } = core.parseActivityInput({ ...raw, unit, trackOnly: raw.mode === 'track' });
+      const { error, value } = core.parseActivityInput({ ...raw, unit, trackOnly: false });
       if (error) return error;
       value.startBest = existing?.startBest ?? null; // the Personal Best is edited by tapping it on the Best's page
       if (!value.trackOnly && value.target !== null && value.startBest && core.meetsTarget(value.startBest.value, value.target, value.direction)) {
@@ -2944,7 +3044,10 @@ function openActivityDialog(id = null) {
     });
     unitSel.addEventListener('change', () => {
       if (touched || unitSel.value === '__custom__' || !unitSel.value) return;
-      dirSel.value = core.isTimeUnit(unitSel.value) ? 'lower' : 'higher';
+      // Minutes and hours are almost always races. Seconds could be a sprint or a hold, so that one is left to you.
+      const u = core.normalizeUnit(unitSel.value);
+      if (u === 'sec') return;
+      dirSel.value = core.isTimeUnit(u) ? 'lower' : 'higher';
     });
   }
 }
@@ -2977,7 +3080,7 @@ function openOldBestDialog(id) {
         value: core.inputText(a.startBest?.value, a.unit),
         hint: 'The record you are trying to beat.',
       },
-      { name: 'date', type: 'date', label: 'When You Set It', value: a.startBest?.date ?? core.todayISO() },
+      { name: 'date', type: 'date', label: 'When You Set It', required: true, value: a.startBest?.date ?? core.todayISO() },
     ],
     {
       message: a.noOldBest
@@ -3010,7 +3113,7 @@ function openOldBestDialog(id) {
         if (p.error) return p.error;
         if (p.value === null) return 'Enter your Personal Best.';
         if (!core.isISODate(raw.date)) return 'Pick a valid date.';
-        if (!a.trackOnly && a.target != null && core.meetsTarget(p.value, a.target, a.direction)) return BEHIND_RECORD_MSG;
+        if (a.target != null && core.meetsTarget(p.value, a.target, a.direction)) return BEHIND_RECORD_MSG;
         commit((d) => {
           core.rememberUnit(d, unit);
           const act = core.findActivity(d, id);
@@ -3027,63 +3130,85 @@ function openOldBestDialog(id) {
   applyUnitHints(form);
 }
 
-function openGoalDialog(id) {
+// A goal for one year. year = this year (the goal the Bests page shows), a later year (planned ahead), or null to
+// choose a later year in the form.
+function openGoalDialog(id, year = core.currentYear()) {
   const a = core.findActivity(state.data, id);
   if (!a) return;
+  const now = core.currentYear();
+  const pick = year === null;
+  const y = pick ? now + 1 : year;
+  const planned = pick || y > now;
+  const planYears = Array.from({ length: 10 }, (_, i) => now + 1 + i).filter((n) => !core.futureGoalFor(a, n));
+  const existing = pick ? null : planned ? core.futureGoalFor(a, y) : a.target != null ? { target: a.target, goalDate: a.goalDate } : null;
+  const hasGoal = Boolean(existing);
   const best = core.currentBest(a);
-  const hasGoal = !a.trackOnly && a.target != null;
-  const year = core.currentYear();
-  const last = (a.goalHistory ?? [])[0] ?? null;
+  const last = !planned ? (a.goalHistory ?? [])[0] ?? null : null;
   openDialog(
-    hasGoal ? `Edit ${year} Goal · ${a.name}` : `Set a ${year} Goal · ${a.name}`,
+    pick ? `Plan a Goal · ${a.name}` : hasGoal ? `Edit ${y} Goal · ${a.name}` : `Set a ${y} Goal · ${a.name}`,
     [
+      ...(pick ? [{ name: 'year', type: 'select', label: 'Which Year?', value: String(planYears[0] ?? now + 1), options: planYears.map((n) => [String(n), String(n)]) }] : []),
       {
         name: 'target',
         type: 'value',
         unit: a.unit,
-        label: `${year} Target${a.unit ? ` (${a.unit})` : ''}`,
+        label: pick ? `Target${a.unit ? ` (${a.unit})` : ''}` : `${y} Target${a.unit ? ` (${a.unit})` : ''}`,
         required: true,
-        value: a.trackOnly ? '' : core.inputText(a.target, a.unit),
+        value: existing ? core.inputText(existing.target, a.unit) : '',
         hint: `${a.direction === 'lower' ? 'Lower' : 'Higher'} is better.${best ? ` Your best so far is ${fmtValue(best.value, a.unit)}.` : ''}`,
       },
       ...(last && !hasGoal ? [{ type: 'action', id: 'copylast', label: `↺ Use ${last.year}’s target (${fmtValue(last.target, a.unit)})` }] : []),
-      { name: 'goalDate', type: 'date', label: 'Goal Date', value: a.trackOnly ? '' : (a.goalDate ?? ''), hint: `Optional deadline, in ${year}.` },
-      {
-        name: 'milestones',
-        type: 'textarea',
-        label: 'Milestones (Optional)',
-        rows: 3,
-        value: (a.milestones ?? []).map((m) => core.inputText(m, a.unit)).join('\n'),
-      },
-      { type: 'action', id: 'suggest', label: '✨ Suggest Milestones' },
+      pick
+        ? { name: 'goalDate', type: 'date', label: 'Goal Date', value: '', hint: 'Optional deadline, in the year you chose.', minYear: now + 1, maxYear: now + 10, defaultYear: planYears[0] ?? now + 1 }
+        : { name: 'goalDate', type: 'date', label: 'Goal Date', value: existing?.goalDate ?? '', hint: `Optional deadline, in ${y}.`, minYear: y, maxYear: y, defaultYear: y },
+      ...(planned
+        ? []
+        : [
+            {
+              name: 'milestones',
+              type: 'textarea',
+              label: 'Milestones (Optional)',
+              rows: 3,
+              value: (a.milestones ?? []).map((m) => core.inputText(m, a.unit)).join('\n'),
+            },
+            { type: 'action', id: 'suggest', label: '✨ Suggest Milestones' },
+          ]),
     ],
     {
-      message: `This is your goal for ${year}, measured against your ${year} Best. Beating your Personal Best is a separate goal that is tracked automatically. Goals do not change your attempts or records.`,
+      message: planned
+        ? `A planned goal starts counting on January 1 of its year. Until then it stays out of the way: the Bests page only shows ${now}’s goal.`
+        : `This is your goal for ${y}, measured against your ${y} Best. Beating your Personal Best is a separate goal that is tracked automatically. Goals do not change your attempts or records.`,
       submitLabel: 'Save Goal',
       secondary: hasGoal
         ? {
             label: 'Remove Goal',
             onClick: () => {
-              const keepsOldBest = Boolean(core.oldBest(a));
-              commit((d) => core.updateActivity(core.findActivity(d, id), { trackOnly: !keepsOldBest, target: null, goalYear: null, goalDate: null, milestones: [] }));
-              toast(keepsOldBest ? `${year} goal removed. Your Personal Best goal is still tracked.` : 'Goal removed. This activity is now track only.');
+              if (planned) commit((d) => core.removeFutureGoal(core.findActivity(d, id), y));
+              else commit((d) => core.updateActivity(core.findActivity(d, id), { target: null, goalYear: null, goalDate: null, milestones: [] }));
+              toast(`${y} goal removed.`);
             },
           }
         : null,
       onSubmit: (raw) => {
-        const base = core.parseActivityInput({ name: a.name, unit: a.unit, trackOnly: false, target: raw.target, goalDate: raw.goalDate });
-        if (base.error) return base.error;
-        if (base.value.target === null) return 'Enter a target number.';
+        const parsed = core.parseGoalInput({ target: raw.target, goalDate: raw.goalDate, year: pick ? raw.year : y }, a.unit);
+        if (parsed.error) return parsed.error;
+        const g = parsed.value;
+        if (pick && core.futureGoalFor(a, g.year)) return `You already have a ${g.year} goal. Edit it from the list.`;
         const ob = core.oldBest(a);
-        if (ob && core.meetsTarget(ob.value, base.value.target, a.direction)) return BEHIND_RECORD_MSG;
+        if (ob && core.meetsTarget(ob.value, g.target, a.direction)) return BEHIND_RECORD_MSG;
+        if (g.year > now) {
+          commit((d) => core.setFutureGoal(core.findActivity(d, id), g));
+          toast(`${g.year} goal saved 🎯`);
+          return null;
+        }
         const ms = core.parseMilestones(raw.milestones, a.unit);
         if (ms.error) return ms.error;
         commit((d) =>
           core.updateActivity(core.findActivity(d, id), {
             trackOnly: false,
-            target: base.value.target,
-            goalYear: base.value.goalYear,
-            goalDate: base.value.goalDate,
+            target: g.target,
+            goalYear: now,
+            goalDate: g.goalDate,
             milestones: core.sortMilestones(a, ms.value),
           }),
         );
@@ -3099,7 +3224,17 @@ function openGoalDialog(id) {
     input.value = core.inputText(last.target, a.unit);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  form.querySelector('[data-field-action=suggest]').addEventListener('click', () => {
+  const yearSel = form.querySelector('select[name=year]');
+  yearSel?.addEventListener('change', () => {
+    const box = form.querySelector('[data-datepick]');
+    box.dataset.defaultYear = yearSel.value;
+    const yEl = box.querySelector('[data-dp=y]');
+    if (box.querySelector('input[type=hidden]').value) {
+      yEl.value = yearSel.value;
+      yEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+  form.querySelector('[data-field-action=suggest]')?.addEventListener('click', () => {
     const t = core.parseValue(form.querySelector('[name=target]').value, a.unit);
     const target = t.value ?? a.target;
     const list = core.suggestMilestones({ ...a, target, milestones: [] });
@@ -3712,6 +3847,12 @@ function onViewClick(e) {
     case 'set-goal':
       openGoalDialog(id);
       break;
+    case 'add-future-goal':
+      openGoalDialog(id, null);
+      break;
+    case 'edit-future-goal':
+      openGoalDialog(id, Number(el.dataset.year));
+      break;
     case 'edit-oldbest':
       openOldBestDialog(id);
       break;
@@ -4207,14 +4348,13 @@ document.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-date-change]');
   if (!btn) return;
   const box = btn.closest('[data-date-today]');
-  const input = box.querySelector('input[type=date]');
-  input.removeAttribute('data-auto-today');
-  input.hidden = false;
+  const pick = box.querySelector('[data-datepick]');
+  pick.querySelector('input[type=hidden]').removeAttribute('data-auto-today');
+  pick.hidden = false;
   box.classList.add('picking');
   box.querySelector('.date-today-label').hidden = true;
   btn.hidden = true;
-  input.focus();
-  input.showPicker?.();
+  pick.querySelector('select')?.focus();
 });
 document.addEventListener(
   'submit',

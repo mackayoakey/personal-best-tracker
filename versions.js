@@ -1,6 +1,20 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V34',
+    date: '2026-12-04',
+    title: 'Goals for any year, and a calmer Best page',
+    changes: [
+      'Fixed a goal showing as reached when it was not. “Reached” now follows the current target, so raising a goal after hitting an easier one no longer leaves it marked reached. Existing Bests are corrected when the app opens.',
+      'There is no more “Just Track It”. Every Best works the same way and the goal is optional.',
+      'Set a goal for any future year (like 2027) from a Best’s page. The Bests page only shows this year’s goal, and a planned goal takes over on January 1.',
+      'The Best page is simpler: a Log Attempt button at the top, one goal card with a progress bar, then future goals, trend, history, and Archive and Delete under More.',
+      'Goal text is split into what is left and the details, so “10 sec to go” stands on its own.',
+      'Dates are picked with Month, Day and Year drop-downs, so each part is a single tap.',
+      'Choosing a time unit now asks whether a shorter or a longer time is better, since a race and a dead hang are opposites.',
+    ],
+  },
+  {
     number: 'V33',
     date: '2026-12-04',
     title: 'Units on the Personal Best screen',
