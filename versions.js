@@ -1,6 +1,15 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V36',
+    date: '2026-12-04',
+    title: 'Never Done It',
+    changes: [
+      'New 🆕 Never Done It button on a Best that has no Personal Best yet (inside the goal card). Use it for things like a 10K, half marathon or marathon you have not done. Your first attempt then counts as your Personal Best and is celebrated, and the Best says so until then. Undo is one tap.',
+      'Adding a Personal Best later turns it off.',
+    ],
+  },
+  {
     number: 'V35',
     date: '2026-12-04',
     title: 'Filter button',

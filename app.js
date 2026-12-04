@@ -541,10 +541,15 @@ function recordStats(a, left, withDates = true, editable = false) {
 function oldBestLine(a) {
   const tap = `data-action="edit-oldbest" data-id="${a.id}" role="button" tabindex="0"`;
   const ob = core.oldBest(a);
+  if (a.neverDone && !ob) {
+    const first = core.sortAttempts(a.attempts)[0];
+    return first
+      ? `<p class="since">🆕 You had never done this before ${fmtDate(first.date)}, so your first attempt became your Personal Best.</p>`
+      : `<p class="since">🆕 Never done this one. Your first attempt will be your Personal Best. <button type="button" class="link" data-action="never-done-off" data-id="${a.id}">Undo</button></p>`;
+  }
   if (!ob) {
-    return a.noOldBest
-      ? `<p class="since tap" ${tap}>No Personal Best to beat for now. It is set from your best when ${core.currentYear()} ends. <span class="link">Add one now</span></p>`
-      : `<p class="since tap" ${tap}>No Personal Best to beat yet. <span class="link">Add your Personal Best</span></p>`;
+    const buttons = `<span class="pb-actions"><button type="button" class="btn small" data-action="edit-oldbest" data-id="${a.id}">Add Personal Best</button><button type="button" class="btn small" data-action="never-done" data-id="${a.id}">🆕 Never Done It</button></span>`;
+    return `<div class="since">${a.noOldBest ? `No Personal Best to beat for now. It is set from your best when ${core.currentYear()} ends.` : 'No Personal Best to beat yet.'}${buttons}</div>`;
   }
   const st = core.oldBestStatus(a);
   const old = fmtValue(ob.value, a.unit);
@@ -614,6 +619,7 @@ function headlineText(a, st, today) {
   if (st.goal) return goalLineText(a, st, today);
   const rec = recordLineText(a, st);
   if (rec) return rec;
+  if (a.neverDone && !a.attempts.length) return '🆕 Never done · first attempt is a Personal Best';
   return st.attempted ? `Logged in ${st.year} · no goal set` : `No attempts in ${st.year} yet`;
 }
 
@@ -662,7 +668,7 @@ function cardView(a, today) {
         <ul class="card-lines">
           ${noGoal ? `<li>${noGoal}</li>` : ''}
           ${recordLine ? `<li class="${st.record === 'gap' ? '' : 'good'}">${recordLine}</li>` : ''}
-          ${!st.attempted && !st.goal && !recordLine ? `<li class="muted">No attempts in ${st.year} yet</li>` : ''}
+          ${!st.attempted && !st.goal && !recordLine ? `<li class="muted">${a.neverDone && !a.attempts.length ? '🆕 Never done · your first attempt is a Personal Best' : `No attempts in ${st.year} yet`}</li>` : ''}
         </ul>
         ${directionNotice(a)}
         ${spark ? `<div class="card-trend">${spark}${bestPill(tr)}</div>` : ''}
@@ -3110,7 +3116,7 @@ function openOldBestDialog(id) {
             label: a.noOldBest ? 'Keep No Personal Best' : 'No Personal Best',
             danger: false,
             onClick: () => {
-              commit((d) => core.updateActivity(core.findActivity(d, id), { noOldBest: true }));
+              commit((d) => core.updateActivity(core.findActivity(d, id), { noOldBest: true, neverDone: false }));
               toast(`No Personal Best for now. It will be set from your best when ${year} ends.`);
             },
           },
@@ -3125,7 +3131,7 @@ function openOldBestDialog(id) {
           core.rememberUnit(d, unit);
           const act = core.findActivity(d, id);
           act.beaten = false;
-          core.updateActivity(act, { unit, startBest: { value: p.value, date: raw.date }, noOldBest: false });
+          core.updateActivity(act, { unit, startBest: { value: p.value, date: raw.date }, noOldBest: false, neverDone: false });
         });
         toast('Personal Best saved 🏆');
         return null;
@@ -3781,6 +3787,7 @@ function celebrate(message) {
 function afterAttempt(activity, result) {
   const ev = result.events;
   if (ev.target) celebrate(`🎯 ${core.goalYear(activity)} goal reached on ${activity.name}!`);
+  else if (ev.firstEver) celebrate(`🏆 First time on ${activity.name}! That’s your Personal Best.`);
   else if (ev.beatOld) celebrate(`🏆 You beat your Personal Best on ${activity.name}!`);
   else if (ev.milestone !== null) celebrate(`⭐ Milestone reached: ${fmtValue(ev.milestone, activity.unit)}`);
   else if (ev.personalBest) celebrate(`🔥 New Personal Best on ${activity.name}!`);
@@ -3853,6 +3860,19 @@ function onViewClick(e) {
       break;
     case 'set-goal':
       openGoalDialog(id);
+      break;
+    case 'never-done':
+      commit((d) => {
+        const act = core.findActivity(d, id);
+        act.neverDone = true;
+        act.noOldBest = false;
+      });
+      toast('Marked as never done. Your first attempt will be your Personal Best 🆕');
+      break;
+    case 'never-done-off':
+      commit((d) => {
+        core.findActivity(d, id).neverDone = false;
+      });
       break;
     case 'add-future-goal':
       openGoalDialog(id, null);
