@@ -33,7 +33,7 @@ function cleanGoal(g) {
 
 export function normalizeWeight(raw) {
   if (!raw || typeof raw !== 'object') return emptyWeight();
-  return {
+  const w = {
     unit: raw.unit === 'kg' ? 'kg' : 'lb',
     entries: (Array.isArray(raw.entries) ? raw.entries : [])
       .filter((e) => e && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && Number(e.value) > 0)
@@ -43,6 +43,7 @@ export function normalizeWeight(raw) {
       .map((g) => (cleanGoal(g) ? { ...cleanGoal(g), endedOn: typeof g.endedOn === 'string' ? g.endedOn : null } : null))
       .filter(Boolean),
   };
+  return refreshGoal(w);
 }
 
 export const sorted = (entries) => [...entries].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -133,14 +134,32 @@ export function goalStatus(w, today = core.todayISO()) {
   return out;
 }
 
-// After a weigh-in: marks the goal reached the first time a weigh-in meets it. Returns true when it just happened.
+// Keeps the goal in step with the weigh-ins. Two things are worked out again every time, never trusted from before:
+//  - Which way the goal goes. It is read from where the goal started versus the target. A goal set before any weigh-in
+//    starts AT its target, which reads as "gain" and made a goal look reached while you were still far above it, so
+//    that start is replaced by the first weigh-in on or after the goal began.
+//  - Whether it is reached: the first weigh-in on or after the start that meets the target. Deleting or fixing that
+//    weigh-in (a typo, say) takes the "reached" back, instead of leaving it on for good.
+export function refreshGoal(w) {
+  const g = w.goal;
+  if (!g) return w;
+  const list = sorted(w.entries);
+  if (g.startValue === g.target && list.length) {
+    const first = list.find((e) => e.date >= g.startDate) ?? list.at(-1);
+    if (first.value !== g.target) g.startValue = first.value;
+  }
+  const hit = list.find((e) => e.date >= g.startDate && meets(g, e.value));
+  g.reachedOn = hit ? hit.date : null;
+  return w;
+}
+
+// After a weigh-in: returns true when the goal was just reached by it.
 export function checkReached(w) {
   const g = w.goal;
-  if (!g || g.reachedOn) return false;
-  const hit = sorted(w.entries).find((e) => e.date >= g.startDate && meets(g, e.value));
-  if (!hit) return false;
-  g.reachedOn = hit.date;
-  return true;
+  if (!g) return false;
+  const was = Boolean(g.reachedOn);
+  refreshGoal(w);
+  return !was && Boolean(g.reachedOn);
 }
 
 // Saving a weigh-in for a date that already has one replaces it (one weigh-in per day keeps the trend honest).

@@ -1,6 +1,16 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V37',
+    date: '2026-12-04',
+    title: 'How an exercise is loaded, and goal fixes',
+    changes: [
+      'Each exercise now has a clear “How Is the Weight Loaded?” choice: Barbell, Two Dumbbells, One Dumbbell or Kettlebell, Two Cable Stacks, or Machine, Single Cable or Bodyweight. It is picked when you create the exercise (it follows the name until you choose) and it decides the tip. One dumbbell gets no ÷ 2 tip, and the logging form says what number to enter.',
+      'Fixed a weight goal showing as reached while you were still above it. A goal set before any weigh-in was read as a gain goal, and “reached” stayed on after a wrong weigh-in. Both are worked out fresh now, and existing goals are corrected when the app opens.',
+      'You can set a goal that is worse than your Personal Best, for example for a comeback year.',
+    ],
+  },
+  {
     number: 'V36',
     date: '2026-12-04',
     title: 'Never Done It',

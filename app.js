@@ -264,11 +264,6 @@ function badges(a) {
 }
 
 // Shown when the target is already behind the starting record: usually "lower or higher is better" is the wrong way round.
-function directionNotice(a) {
-  if (!core.targetBehindRecord(a)) return '';
-  const other = a.direction === 'lower' ? 'Higher' : 'Lower';
-  return `<p class="warn-note">Your target is already behind your Personal Best, so it isn’t a goal yet. Is ${a.direction === 'lower' ? 'lower' : 'higher'} really better? <button class="link" type="button" data-action="flip-direction" data-id="${a.id}">Switch to ${other} Is Better</button></p>`;
-}
 
 function paceView(a) {
   const when = core.projectedDate(a);
@@ -670,7 +665,6 @@ function cardView(a, today) {
           ${recordLine ? `<li class="${st.record === 'gap' ? '' : 'good'}">${recordLine}</li>` : ''}
           ${!st.attempted && !st.goal && !recordLine ? `<li class="muted">${a.neverDone && !a.attempts.length ? '🆕 Never done · your first attempt is a Personal Best' : `No attempts in ${st.year} yet`}</li>` : ''}
         </ul>
-        ${directionNotice(a)}
         ${spark ? `<div class="card-trend">${spark}${bestPill(tr)}</div>` : ''}
       </div>
     </article>`;
@@ -771,7 +765,6 @@ function detailView(a) {
         <button class="btn small" data-action="set-goal" data-id="${a.id}">${goalButtonLabel(a).replace('🎯 ', '')}</button>
       </div>
       ${goalHero}
-      ${directionNotice(a)}
       ${paceView(a)}
       <div class="panel-sep"></div>
       ${oldBestLine(a)}
@@ -2654,9 +2647,10 @@ function fieldInner(f) {
   if (f.type === 'sets') {
     const rows = f.value.map((s, i) => setRowHTML(i + 1, s)).join('');
     return `<div class="sets" data-sets>
+      ${f.tipNote ? `<p class="sub sets-note">${esc(f.tipNote)}</p>` : ''}
       <div class="sets-head"><span>Set</span><span>${f.assisted ? 'Assist' : 'Weight'} (${esc(f.unit)})</span><span>Reps</span><span></span></div>
       <div data-sets-list style="display:grid;gap:8px">${rows}</div>
-      ${f.assisted || f.tip === 'none' ? '' : `<div class="plate-bar" data-plate-bar data-unit="${esc(f.unit)}"data-tip="${f.tip}"><div class="plate-text" data-plate-text>${TIP_WORD[f.tip] ? `Tap a weight to see ${TIP_WORD[f.tip]}.` : ''}</div></div>`}
+      ${f.assisted || f.tip === 'none' || f.tip === 'single' ? '' : `<div class="plate-bar" data-plate-bar data-unit="${esc(f.unit)}"data-tip="${f.tip}"><div class="plate-text" data-plate-text>${TIP_WORD[f.tip] ? `Tap a weight to see ${TIP_WORD[f.tip]}.` : ''}</div></div>`}
       <button type="button" class="btn small" data-add-set>＋ Add Set</button>
       <small>${f.assisted ? 'Leave a set empty to use the set above it. Enter 0 or clear set 1 for no assistance.' : 'An empty weight or reps box uses the set above it, so changing set 2 carries on to set 3. Leave all weights empty for bodyweight.'}</small>
     </div>`;
@@ -2678,7 +2672,7 @@ function fieldInner(f) {
   }
   if (f.type === 'select') {
     const options = f.options.map(([v, l]) => `<option value="${v}" ${f.value === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
-    return `<label>${esc(f.label)}<select name="${f.name}">${options}</select>${f.hint ? `<small${f.hintTime ? ' class="dir-hint"' : ''}>${esc(f.hint)}</small>` : ''}</label>`;
+    return `<label>${esc(f.label)}<select name="${f.name}">${options}</select>${f.hint ? `<small${f.hintTime ? ' class="dir-hint"' : f.hintClass ? ` class="${f.hintClass}"` : ''}>${esc(f.hint)}</small>` : ''}</label>`;
   }
   if (f.type === 'textarea') {
     return `<label>${esc(f.label)}<textarea name="${f.name}" rows="${f.rows ?? 3}" ${f.readonly ? 'readonly' : ''}>${esc(f.value ?? '')}</textarea></label>`;
@@ -3012,8 +3006,6 @@ function activityFields(a) {
   ];
 }
 
-const BEHIND_RECORD_MSG = 'Your target is already beaten by your Personal Best. Check the target, or whether a lower or higher number is better.';
-
 function openActivityDialog(id = null) {
   const existing = id ? core.findActivity(state.data, id) : null;
   openDialog(existing ? 'Edit Activity' : 'New Activity', activityFields(existing), {
@@ -3023,9 +3015,6 @@ function openActivityDialog(id = null) {
       const { error, value } = core.parseActivityInput({ ...raw, unit, trackOnly: false });
       if (error) return error;
       value.startBest = existing?.startBest ?? null; // the Personal Best is edited by tapping it on the Best's page
-      if (!value.trackOnly && value.target !== null && value.startBest && core.meetsTarget(value.startBest.value, value.target, value.direction)) {
-        return BEHIND_RECORD_MSG;
-      }
       if (existing) {
         commit((d) => {
           core.rememberUnit(d, value.unit);
@@ -3126,7 +3115,6 @@ function openOldBestDialog(id) {
         if (p.error) return p.error;
         if (p.value === null) return 'Enter your Personal Best.';
         if (!core.isISODate(raw.date)) return 'Pick a valid date.';
-        if (a.target != null && core.meetsTarget(p.value, a.target, a.direction)) return BEHIND_RECORD_MSG;
         commit((d) => {
           core.rememberUnit(d, unit);
           const act = core.findActivity(d, id);
@@ -3207,8 +3195,6 @@ function openGoalDialog(id, year = core.currentYear()) {
         if (parsed.error) return parsed.error;
         const g = parsed.value;
         if (pick && core.futureGoalFor(a, g.year)) return `You already have a ${g.year} goal. Edit it from the list.`;
-        const ob = core.oldBest(a);
-        if (ob && core.meetsTarget(ob.value, g.target, a.direction)) return BEHIND_RECORD_MSG;
         if (g.year > now) {
           commit((d) => core.setFutureGoal(core.findActivity(d, id), g));
           toast(`${g.year} goal saved 🎯`);
@@ -3334,16 +3320,11 @@ function openExerciseDialog(id = null) {
       {
         name: 'weightTip',
         type: 'select',
-        label: 'Weight Tip When Logging',
-        value: existing?.weightTip ?? '',
-        options: [
-          ['', 'Automatic (from the name)'],
-          ['plates', 'Barbell: plates per side'],
-          ['dumbbell', 'Dumbbells: each dumbbell (÷ 2)'],
-          ['stack', 'Two cable stacks: each stack (÷ 2)'],
-          ['none', 'No tip'],
-        ],
-        hint: 'Automatic uses dumbbells for “dumbbell” or “DB” names, two stacks for cable or corded flys, and plates otherwise.',
+        label: 'How Is the Weight Loaded?',
+        value: existing ? core.weightTipKind(existing) : 'plates',
+        options: core.WEIGHT_TYPES.map((t) => [t.value, t.label]),
+        hint: ' ',
+        hintClass: 'tip-hint',
       },
       {
         name: 'linkedActivityId',
@@ -3384,6 +3365,25 @@ function openExerciseDialog(id = null) {
       },
     },
   );
+  // The loading type explains what number to log. While a new exercise is being named the choice follows the name
+  // (a dumbbell name suggests two dumbbells, "goblet" or "one-arm" suggests one) until the user picks one themselves.
+  const form = dlg.querySelector('form');
+  const typeSel = form.querySelector('select[name=weightTip]');
+  const tipHint = form.querySelector('.tip-hint');
+  let picked = Boolean(existing);
+  const showHint = () => {
+    tipHint.textContent = core.WEIGHT_TYPES.find((t) => t.value === typeSel.value)?.log ?? '';
+  };
+  typeSel.addEventListener('change', () => {
+    picked = true;
+    showHint();
+  });
+  form.querySelector('input[name=name]').addEventListener('input', (e) => {
+    if (picked) return;
+    typeSel.value = core.weightTipKind({ name: e.target.value });
+    showHint();
+  });
+  showHint();
 }
 
 function openCategoriesDialog() {
@@ -3441,7 +3441,7 @@ function openSessionDialog(exerciseId, sessionId = null) {
     existing ? `Edit Session · ${e.name}` : `Log Session · ${e.name}`,
     [
       { name: 'date', type: 'date', label: 'Date', required: true, value: existing?.date ?? core.todayISO(), today: !existing },
-      { type: 'sets', value: sets, unit: e.unit, assisted: Boolean(e.assisted), tip: core.weightTipKind(e) },
+      { type: 'sets', value: sets, unit: e.unit, assisted: Boolean(e.assisted), tip: core.weightTipKind(e), tipNote: e.assisted ? '' : core.WEIGHT_TYPES.find((t) => t.value === core.weightTipKind(e))?.log ?? '' },
       { name: 'notes', type: 'textarea', label: 'Notes', value: existing?.notes ?? '', rows: 2 },
       { type: 'tags', value: existing?.tags ?? [] },
       ...(canLink ? [{ name: 'alsoBest', type: 'checkbox', label: `Also log my heaviest set as an attempt for ${linked.name}`, value: true }] : []),

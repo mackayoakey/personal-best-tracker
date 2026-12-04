@@ -637,16 +637,32 @@ export function parseExerciseInput(raw) {
       notes: String(raw.notes ?? '').trim(),
       linkedActivityId: String(raw.linkedActivityId ?? '') || null,
       assisted: Boolean(raw.assisted),
-      weightTip: ['plates', 'dumbbell', 'stack', 'none'].includes(raw.weightTip) ? raw.weightTip : '',
+      weightTip: WEIGHT_TYPES.some((t) => t.value === raw.weightTip) ? raw.weightTip : '',
     },
   };
 }
 
-// How the weight tip under a session's sets reads: plates per side, each dumbbell (÷ 2), each stack (÷ 2, for
-// two-stack cable machines like a corded pec fly), or nothing. '' on the exercise means "work it out from the name".
+// How an exercise is loaded decides what the number you log means and which tip shows under the sets.
+// It is picked when the exercise is created (and can be changed any time), so the app never has to guess:
+//   plates   barbell: log the total on the bar; the tip shows plates per side
+//   dumbbell two dumbbells: log both added together; the tip shows each dumbbell (÷ 2)
+//   single   one dumbbell or kettlebell: log that one weight; no tip
+//   stack    two cable stacks (a corded fly): log both added together; the tip shows each stack (÷ 2)
+//   none     a machine, a single cable, or anything else: log what you select; no tip
+export const WEIGHT_TYPES = [
+  { value: 'plates', label: 'Barbell (plates on both sides)', log: 'Log the total weight on the bar, bar included. The tip shows the plates for each side.' },
+  { value: 'dumbbell', label: 'Two Dumbbells (one in each hand)', log: 'Log both dumbbells added together. The tip shows the weight of each one.' },
+  { value: 'single', label: 'One Dumbbell or Kettlebell', log: 'Log the weight of the one dumbbell or kettlebell. No tip.' },
+  { value: 'stack', label: 'Two Cable Stacks (like a corded fly)', log: 'Log both stacks added together. The tip shows the weight of each stack.' },
+  { value: 'none', label: 'Machine, Single Cable, or Bodyweight', log: 'Log the weight you select, or leave it empty for bodyweight. No tip.' },
+];
+
+// The type for an exercise. A saved choice always wins. Older exercises with no saved choice, and the suggestion shown
+// while a new name is typed, are worked out from the name.
 export function weightTipKind(exercise) {
   if (exercise.weightTip) return exercise.weightTip;
   const name = String(exercise.name ?? '');
+  if (/\b(goblet|kettlebell|(single|one)[- ](arm|hand|dumbbell|db))\b/i.test(name)) return 'single';
   if (isDumbbell(name)) return 'dumbbell';
   if (/\b(cable|corded)\b/i.test(name) && /\b(fly|flye|flyes|flies|crossover|cross-over)\b/i.test(name)) return 'stack';
   if (/\b(cable|corded|machine)\b/i.test(name)) return 'none';
