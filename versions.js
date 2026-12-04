@@ -1,6 +1,12 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V35',
+    date: '2026-12-04',
+    title: 'Filter button',
+    changes: ['The Done, In Progress and To Do filters now live behind a filter symbol next to the sort symbol, instead of taking their own line. The symbol turns orange while a filter is on.'],
+  },
+  {
     number: 'V34',
     date: '2026-12-04',
     title: 'Goals for any year, and a calmer Best page',

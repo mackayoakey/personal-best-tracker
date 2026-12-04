@@ -412,9 +412,19 @@ function finderList(scope, items) {
   return out;
 }
 
-// Search and sort are each a single symbol. 🔍 opens the search box; ⇅ is the sort menu (the real <select> sits invisibly on top of it).
-function finderHTML(scope, total) {
-  if (total < 5) return '';
+// Search, filter and sort are each a single symbol. 🔍 opens the search box; the funnel is the status filter (Bests only)
+// and ⇅ is the sort menu (the real <select> sits invisibly on top of each).
+const FUNNEL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>';
+
+function statusFilterHTML(filter, counts) {
+  const opts = [['all', 'All'], ['done', 'Done'], ['progress', 'In Progress'], ['idle', 'To Do']];
+  return `<label class="finder-sym filter${filter !== 'all' ? ' on' : ''}">${FUNNEL}
+    <select data-status-filter aria-label="Filter">${opts.map(([v, l]) => `<option value="${v}"${filter === v ? ' selected' : ''}>${l} (${counts[v]})</option>`).join('')}</select>
+  </label>`;
+}
+
+function finderHTML(scope, total, filterHTML = '') {
+  if (total < 5) return filterHTML ? `<div class="finder">${filterHTML}</div>` : '';
   const q = scope === 'b' ? state.bQ : state.eQ;
   const sort = scope === 'b' ? state.bSort : state.eSort;
   const open = (scope === 'b' ? state.bSearch : state.eSearch) || q.trim() !== '';
@@ -424,6 +434,7 @@ function finderHTML(scope, total) {
     : `<button type="button" class="finder-sym" data-action="open-search" data-scope="${scope}" aria-label="Search">🔍</button>`;
   return `<div class="finder${open ? ' open' : ''}">
     ${search}
+    ${filterHTML}
     <label class="finder-sym sort${sort !== 'manual' ? ' on' : ''}"><span aria-hidden="true">⇅</span>
       <select data-sort="${scope}" aria-label="Sort">${opts.map(([v, l]) => `<option value="${v}"${sort === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
     </label>
@@ -476,9 +487,6 @@ function dashboardView() {
   for (const l of levels.values()) counts[l] += 1;
   const filter = counts[state.bStatus] || state.bStatus === 'all' ? state.bStatus : 'all';
   const shown = finderList('b', list).filter((a) => filter === 'all' || levels.get(a.id) === filter);
-  const statusChips = [['all', 'All'], ['done', 'Done'], ['progress', 'In Progress'], ['idle', 'To Do']]
-    .map(([k, l]) => `<button type="button" class="chip${filter === k ? ' active' : ''}" data-action="b-status" data-value="${k}">${k === 'all' ? '' : `<span class="lvl ${k} mini" aria-hidden="true">${LEVEL_ICON[k]}</span>`}${l}<span class="count">${counts[k]}</span></button>`)
-    .join('');
   const hint = list.length > 1 && canReorder('b') && filter === 'all' ? '<p class="hint">Tip: press and hold a tile, then drag to reorder.</p>' : '';
   return `${tabsView('bests')}
     ${notice}
@@ -490,8 +498,7 @@ function dashboardView() {
       <div><strong>${sum.records}</strong><span>Personal Bests beaten</span></div>
       <div><strong>${sum.active}<small>/${sum.total}</small></strong><span>Tried in ${sum.year}</span></div>
     </section>
-    <div class="chips status-chips">${statusChips}</div>
-    <div class="toolbar">${finderHTML('b', list.length) || '<span></span>'}${viewToggle('bests', state.bView)}</div>
+    <div class="toolbar">${finderHTML('b', list.length, statusFilterHTML(filter, counts)) || '<span></span>'}${viewToggle('bests', state.bView)}</div>
     ${shown.length || !list.length ? '' : `<p class="sub">${filter === 'all' ? 'Nothing matches your search.' : 'Nothing here right now.'}</p>`}
     ${
       state.bView === 'list'
@@ -4280,6 +4287,12 @@ view.addEventListener('input', (e) => {
   again?.setSelectionRange(pos, pos);
 });
 view.addEventListener('change', (e) => {
+  const flt = e.target.closest('[data-status-filter]');
+  if (flt) {
+    state.bStatus = flt.value;
+    render();
+    return;
+  }
   const sel = e.target.closest('[data-sort]');
   if (!sel) return;
   if (sel.dataset.sort === 'b') state.bSort = sel.value;
