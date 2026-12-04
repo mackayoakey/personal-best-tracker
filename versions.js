@@ -1,6 +1,15 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V33',
+    date: '2026-12-04',
+    title: 'Units on the Personal Best screen',
+    changes: [
+      'The Personal Best form now has a Unit choice, the same one as on the Best itself. Pick Minutes and you can type a time like 28:02 for a 5K or 10K.',
+      'The unit applies to the whole Best, so its attempts, goal and charts show times the same way.',
+    ],
+  },
+  {
     number: 'V32',
     date: '2026-12-03',
     title: 'Polish',

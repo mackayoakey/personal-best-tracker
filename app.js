@@ -2527,7 +2527,7 @@ function fieldInner(f) {
   if (f.type === 'combo') {
     const opts = f.options.map(([v, l]) => `<option value="${esc(v)}" ${f.value === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
     return `<div class="combo" data-combo>
-      <label>${esc(f.label)}<select name="${f.name}">${opts}<option value="__custom__">${esc(f.customLabel ?? 'Add Custom…')}</option></select></label>
+      <label>${esc(f.label)}<select name="${f.name}">${opts}<option value="__custom__">${esc(f.customLabel ?? 'Add Custom…')}</option></select>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</label>
       <label class="combo-custom" hidden>${esc(f.customFieldLabel ?? 'Custom')}<input type="text" name="${f.name}__custom" autocomplete="off" placeholder="${esc(f.placeholder ?? '')}"></label>
     </div>`;
   }
@@ -2958,10 +2958,21 @@ function openOldBestDialog(id) {
     has ? `Edit Personal Best · ${a.name}` : `Add Personal Best · ${a.name}`,
     [
       {
+        name: 'unit',
+        type: 'combo',
+        label: 'Unit',
+        value: core.normalizeUnit(a.unit),
+        options: [['', 'No Unit'], ...core.unitOptions(state.data)],
+        customLabel: 'Add Custom Unit…',
+        customFieldLabel: 'Custom Unit',
+        placeholder: 'rounds, laps, watts…',
+        hint: 'Applies to this whole Best. Choose Minutes to type times like 28:02.',
+      },
+      {
         name: 'value',
         type: 'value',
         unit: a.unit,
-        label: `Personal Best${a.unit ? ` (${a.unit})` : ''}`,
+        label: 'Personal Best',
         required: true,
         value: core.inputText(a.startBest?.value, a.unit),
         hint: 'The record you are trying to beat.',
@@ -2994,21 +3005,26 @@ function openOldBestDialog(id) {
             },
           },
       onSubmit: (raw) => {
-        const p = core.parseValue(raw.value, a.unit);
+        const unit = core.normalizeUnit(comboValue(raw, 'unit'));
+        const p = core.parseValue(raw.value, unit);
         if (p.error) return p.error;
         if (p.value === null) return 'Enter your Personal Best.';
         if (!core.isISODate(raw.date)) return 'Pick a valid date.';
         if (!a.trackOnly && a.target != null && core.meetsTarget(p.value, a.target, a.direction)) return BEHIND_RECORD_MSG;
         commit((d) => {
+          core.rememberUnit(d, unit);
           const act = core.findActivity(d, id);
           act.beaten = false;
-          core.updateActivity(act, { startBest: { value: p.value, date: raw.date }, noOldBest: false });
+          core.updateActivity(act, { unit, startBest: { value: p.value, date: raw.date }, noOldBest: false });
         });
         toast('Personal Best saved 🏆');
         return null;
       },
     },
   );
+  const form = dlg.querySelector('form');
+  form.querySelector('select[name=unit]').addEventListener('change', () => applyUnitHints(form));
+  applyUnitHints(form);
 }
 
 function openGoalDialog(id) {
