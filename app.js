@@ -37,6 +37,8 @@ const state = {
   saveTimer: null,
   inFlight: null,
   suppressClick: false,
+  heatLeft: null, // heat map horizontal scroll position
+  ideaEdit: null, // id of the idea being edited
   started: false, // true once the code screen has been passed
   exView: readJSON(VIEW_KEY, 'tile'),
   bView: readJSON('pbt.bestsView', 'tile'),
@@ -351,7 +353,7 @@ function tabsView(active) {
   </nav>`;
 }
 
-const HEAT_WEEKS = 6;
+const HEAT_WEEKS = 52;
 
 function heatmapView() {
   const weeks = core.heatmapWeeks(core.loggedDates(state.data), HEAT_WEEKS);
@@ -376,10 +378,12 @@ function heatmapView() {
   return `
     <section class="panel heat" aria-label="Activity heat map">
       <div class="heat-head">
-        <h2>Last ${HEAT_WEEKS} Weeks</h2>
+        <h2>Past Year</h2>
         <span class="sub">${total} day${total === 1 ? '' : 's'} logged</span>
       </div>
-      <div class="heat-grid" style="grid-template-columns: auto repeat(${HEAT_WEEKS}, minmax(0, 1fr))" aria-label="${total} days logged in the last ${HEAT_WEEKS} weeks">${head}${rows}</div>
+      <div class="heat-scroll" tabindex="0" aria-label="Scroll sideways to see earlier weeks">
+        <div class="heat-grid" style="grid-template-columns: auto repeat(${HEAT_WEEKS}, 40px)" aria-label="${total} days logged in the last year">${head}${rows}</div>
+      </div>
       <div class="heat-key"><span><i style="background:var(--accent)"></i>Logged</span><span><i style="background:var(--panel-2)"></i>Nothing</span><span><i style="background:#1f2227"></i>Weekend</span></div>
     </section>`;
 }
@@ -602,9 +606,12 @@ function goalRowHTML(a, st, today) {
 }
 
 // The record line: beat it, a new best this year, or how far this year's best is behind it.
+const hasTrophy = (st) => st.record === 'beaten' || st.record === 'new';
+const trophyBtn = (a) => `<button class="trophy" type="button" data-action="trophy" data-id="${a.id}" aria-label="Personal Best details" title="What does this mean?">🏆</button>`;
+
 function recordLineText(a, st) {
-  if (st.record === 'beaten') return '🏆 You beat your Personal Best';
-  if (st.record === 'new') return `🏆 New Personal Best in ${st.year}`;
+  if (st.record === 'beaten') return 'You beat your Personal Best';
+  if (st.record === 'new') return `New Personal Best in ${st.year}`;
   if (st.record === 'gap') return `${gapText(st.recordGap, a)} off your Personal Best`;
   return '';
 }
@@ -655,6 +662,7 @@ function cardView(a, today) {
         <div class="card-head">
           ${levelIcon(st)}
           <h2>${esc(a.name)}</h2>
+          ${hasTrophy(st) ? trophyBtn(a) : ''}
           <button class="btn primary small" type="button" data-action="log" data-id="${a.id}">＋ Log</button>
         </div>
         ${miniStats(a)}
@@ -662,7 +670,7 @@ function cardView(a, today) {
         ${goalBlock}
         <ul class="card-lines">
           ${noGoal ? `<li>${noGoal}</li>` : ''}
-          ${recordLine ? `<li class="${st.record === 'gap' ? '' : 'good'}">${recordLine}</li>` : ''}
+          ${recordLine && !hasTrophy(st) ? `<li>${recordLine}</li>` : ''}
           ${!st.attempted && !st.goal && !recordLine ? `<li class="muted">${a.neverDone && !a.attempts.length ? '🆕 Never done · your first attempt is a Personal Best' : `No attempts in ${st.year} yet`}</li>` : ''}
         </ul>
         ${spark ? `<div class="card-trend">${spark}${bestPill(tr)}</div>` : ''}
@@ -679,7 +687,7 @@ function bestRow(a, today) {
     <article class="row-card lvl-${st.level}" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
       ${levelIcon(st)}
       <div class="row-main">
-        <strong>${esc(a.name)}</strong>
+        <strong>${esc(a.name)}${hasTrophy(st) ? trophyBtn(a) : ''}</strong>
         <span class="sub row-line">${headlineText(a, st, today)}</span>
         ${prog && st.attempted ? `<div class="progress thin${st.goal?.reached ? ' done' : ''}"><span style="width:${pct}%"></span></div>` : ''}
       </div>
@@ -1138,12 +1146,27 @@ function ideasView() {
     : '';
   const items = list
     .map(
-      (i) => `
-      <li class="idea">
+      (i) =>
+      i.id === state.ideaEdit
+        ? `<li class="idea editing" data-id="${i.id}">
+        <form data-form="idea-edit" data-id="${i.id}">
+          <label class="sr-only" for="idea-edit-text">Edit idea</label>
+          <textarea id="idea-edit-text" name="text" rows="4">${esc(i.text)}</textarea>
+          <div class="idea-meta">
+            <button class="link" type="button" data-action="cancel-idea-edit">Cancel</button>
+            <button class="btn primary small" type="submit">Save</button>
+          </div>
+        </form>
+      </li>`
+        : `<li class="idea" data-id="${i.id}" data-reorder="i" data-action="edit-idea">
         <div class="idea-text">${esc(i.text)}</div>
         <div class="idea-meta">
           <span class="sub">${fmtDateTime(i.createdAt)}</span>
-          <button class="link danger" data-action="delete-idea" data-id="${i.id}">Delete</button>
+          <span class="idea-btns">
+            <button class="link" data-action="edit-idea" data-id="${i.id}">Edit</button>
+            <button class="link icon-btn" data-action="copy-idea" data-id="${i.id}" aria-label="Copy this idea" title="Copy">⧉</button>
+            <button class="link danger" data-action="delete-idea" data-id="${i.id}">Delete</button>
+          </span>
         </div>
       </li>`,
     )
@@ -2187,6 +2210,9 @@ function render() {
   }
   view.innerHTML = html;
   document.title = title;
+  // The heat map starts scrolled to the latest weeks and stays where it was left.
+  const heat = view.querySelector('.heat-scroll');
+  if (heat) heat.scrollLeft = state.heatLeft ?? heat.scrollWidth;
   if (route.name === 'runmap' || route.name === 'run') mountMap(route);
   // One button for the thing you do most: log. It logs a session on Exercises and an attempt everywhere else.
   // ＋ Log always asks what you're logging: Weight, Best or Exercise.
@@ -3138,6 +3164,34 @@ function openOldBestDialog(id) {
 
 // A goal for one year. year = this year (the goal the Bests page shows), a later year (planned ahead), or null to
 // choose a later year in the form.
+// Tapping the 🏆 explains what it means and shows the details of that Personal Best.
+function showTrophy(id) {
+  const a = core.findActivity(state.data, id);
+  if (!a) return;
+  const st = core.standing(a, core.todayISO());
+  const pb = st.personalBest;
+  if (!hasTrophy(st) || !pb) return;
+  const t = pb.source === 'attempt' ? core.findAttempt(a, pb.attemptId) : null;
+  const prev = t ? core.previousBest(a, t.id) : null;
+  const rows = [['Exercise', esc(a.name)], ['Personal Best', fmtValueHTML(pb.value, a.unit)], ['Set on', esc(fmtDate(pb.date))]];
+  if (prev !== null) rows.push(['Previous best', fmtValueHTML(prev, a.unit)]);
+  if (t?.tags?.length) rows.push(['Tags', esc(t.tags.join(', '))]);
+  if (t?.notes) rows.push(['Notes', esc(t.notes)]);
+  if (t?.strava) rows.push(['Strava', `<a href="#/run/${t.strava.id}">View run</a>`]);
+  const why = st.record === 'beaten' ? 'You beat the Personal Best you set out to beat.' : `Your best ${a.name} result is a new all-time record, set in ${st.year}.`;
+  const pop = $('#confirm');
+  pop.innerHTML = `<div class="confirm-box trophy-pop">
+    <h2>🏆 Personal Best</h2>
+    <p class="sub">${esc(why)}</p>
+    <dl class="trophy-details">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    <div class="confirm-actions"><button type="button" class="btn primary" data-confirm-no>Done</button></div>
+  </div>`;
+  pop.onclick = (e) => {
+    if (e.target === pop || e.target.closest('[data-confirm-no]') || e.target.closest('a')) pop.close();
+  };
+  if (!pop.open) pop.showModal();
+}
+
 function openGoalDialog(id, year = core.currentYear()) {
   const a = core.findActivity(state.data, id);
   if (!a) return;
@@ -3617,6 +3671,16 @@ function flipDirection(id) {
   toast(`Now ${core.findActivity(state.data, id).direction === 'lower' ? 'lower' : 'higher'} is better.`);
 }
 
+async function copyIdea(id) {
+  const idea = state.data.ideas.find((i) => i.id === id);
+  if (!idea) return;
+  if (await copyText(idea.text)) {
+    toast('Idea copied');
+  } else {
+    openDialog('Copy This Manually', [{ name: 'copy', type: 'textarea', label: 'Select All and Copy', value: idea.text, readonly: true, rows: 6 }], { submitLabel: 'Done', onSubmit: () => null });
+  }
+}
+
 function deleteIdea(id) {
   const removed = commit((d) => core.removeById(d.ideas, id));
   if (!removed) return;
@@ -3866,6 +3930,9 @@ function onViewClick(e) {
     case 'set-goal':
       openGoalDialog(id);
       break;
+    case 'trophy':
+      showTrophy(id);
+      break;
     case 'never-done':
       commit((d) => {
         const act = core.findActivity(d, id);
@@ -3990,6 +4057,20 @@ function onViewClick(e) {
       break;
     case 'delete-idea':
       deleteIdea(id);
+      break;
+    case 'copy-idea':
+      copyIdea(id);
+      break;
+    case 'edit-idea': {
+      state.ideaEdit = el.dataset.id || el.closest('[data-id]')?.dataset.id || null;
+      render();
+      const t = $('#idea-edit-text');
+      if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+      break;
+    }
+    case 'cancel-idea-edit':
+      state.ideaEdit = null;
+      render();
       break;
     case 'copy-ideas':
       copyIdeas();
@@ -4128,6 +4209,19 @@ function onViewSubmit(e) {
       return core.addAttempt(core.findActivity(d, form.dataset.id), value);
     });
     afterAttempt(attemptActivity, result);
+  } else if (form.dataset.form === 'idea-edit') {
+    e.preventDefault();
+    const text = String(new FormData(form).get('text') ?? '').trim();
+    if (!text) {
+      toast('An idea can’t be empty. Use Delete instead.');
+      return;
+    }
+    state.ideaEdit = null;
+    commit((d) => {
+      const idea = d.ideas.find((i) => i.id === form.dataset.id);
+      if (idea) idea.text = text;
+    });
+    toast('Idea saved');
   } else if (form.dataset.form === 'idea-new') {
     e.preventDefault();
     const text = String(new FormData(form).get('text') ?? '').trim();
@@ -4144,7 +4238,7 @@ function onViewSubmit(e) {
 
 function onViewKeydown(e) {
   // Ctrl or Cmd + Enter adds the idea.
-  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.form?.dataset.form === 'idea-new') {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.target.form?.dataset.form === 'idea-new' || e.target.form?.dataset.form === 'idea-edit')) {
     e.target.form.requestSubmit();
   }
 }
@@ -4186,7 +4280,7 @@ function beginDrag(card, e) {
   state.suppressClick = true;
   document.body.classList.add('reordering');
   navigator.vibrate?.(12);
-  const cards = [...card.parentElement.children].filter((c) => c.matches('.card[data-id], .row-card[data-id]'));
+  const cards = [...card.parentElement.children].filter((c) => c.matches('.card[data-id], .row-card[data-id], .idea[data-id]'));
   const from = cards.indexOf(card);
   const others = cards.filter((c) => c !== card);
   const startX = e.clientX;
@@ -4273,6 +4367,15 @@ function beginDrag(card, e) {
       const [movedId] = ids.splice(from, 1);
       ids.splice(to, 0, movedId);
       const key = handle.dataset.reorder === 'e' ? 'exercises' : 'activities';
+      if (handle.dataset.reorder === 'i') {
+        commit((d) => {
+          ids.forEach((id, k) => {
+            const idea = d.ideas.find((i) => i.id === id);
+            if (idea) idea.pos = k;
+          });
+        });
+        return;
+      }
       commit((d) => {
         // Visible cards take the slots the visible ones held, so archived ones stay put.
         const slots = d[key].map((x, i) => (ids.includes(x.id) ? i : -1)).filter((i) => i >= 0);
@@ -4325,6 +4428,7 @@ view.addEventListener('change', (e) => {
   render();
 });
 view.addEventListener('pointerdown', onPressStart);
+view.addEventListener('scroll', (e) => { if (e.target.classList?.contains('heat-scroll')) state.heatLeft = e.target.scrollLeft; }, true);
 
 addBtn.addEventListener('click', () => {
   const r = parseRoute();
@@ -4420,6 +4524,68 @@ window.addEventListener('pagehide', () => {
   flush();
 });
 
+// ---------- pull down to refresh ----------
+// Drag the page down from the top: it checks for a new version of the app and syncs with GitHub.
+let swReg = null;
+async function refreshNow() {
+  const before = state.lastSynced;
+  try { await swReg?.update(); } catch { /* offline */ }
+  await Promise.resolve(pull()).catch(() => {});
+  stravaRefresh();
+  toast(navigator.onLine ? 'Checked for updates ✓' : 'Offline, can’t check right now');
+  return before;
+}
+(function pullToRefresh() {
+  const ind = document.createElement('div');
+  ind.className = 'ptr';
+  ind.setAttribute('aria-hidden', 'true');
+  ind.textContent = '↓';
+  document.body.append(ind);
+  const THRESH = 70;
+  let startY = null;
+  let pulling = false;
+  let dist = 0;
+  let busyRefresh = false;
+  const reset = () => {
+    ind.style.transform = '';
+    ind.classList.remove('ready', 'spin');
+    ind.style.opacity = '0';
+    dist = 0;
+    pulling = false;
+    startY = null;
+  };
+  document.addEventListener('touchstart', (e) => {
+    if (busyRefresh || e.touches.length !== 1 || state.dragging || window.scrollY > 0) return startY = null;
+    if (document.querySelector('dialog[open]') || e.target.closest?.('.heat-scroll, .leaflet-container, textarea, input, select')) return startY = null;
+    startY = e.touches[0].clientY;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (startY === null || state.dragging) return;
+    const dy = e.touches[0].clientY - startY;
+    if (dy <= 0 || window.scrollY > 0) { if (pulling) reset(); return; }
+    if (dy > 10) pulling = true;
+    if (!pulling) return;
+    if (e.cancelable) e.preventDefault();
+    dist = Math.min(dy * 0.5, 100);
+    ind.style.opacity = String(Math.min(1, dist / THRESH));
+    ind.style.transform = `translate(-50%, ${dist}px)`;
+    ind.classList.toggle('ready', dist >= THRESH);
+    ind.textContent = dist >= THRESH ? '↻' : '↓';
+  }, { passive: false });
+  const end = async () => {
+    if (!pulling) return reset();
+    const go = dist >= THRESH;
+    if (!go) return reset();
+    busyRefresh = true;
+    ind.classList.add('spin');
+    ind.textContent = '↻';
+    ind.style.transform = `translate(-50%, ${THRESH * 0.8}px)`;
+    try { await refreshNow(); } finally { busyRefresh = false; reset(); }
+  };
+  document.addEventListener('touchend', end, { passive: true });
+  document.addEventListener('touchcancel', reset, { passive: true });
+})();
+
 if ('serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
@@ -4452,6 +4618,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker
     .register('sw.js')
     .then((reg) => {
+      swReg = reg;
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) reg.update().catch(() => {});
       });

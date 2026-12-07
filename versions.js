@@ -1,6 +1,17 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V39',
+    date: '2026-12-06',
+    title: 'Ideas tools, trophy details, scrolling heat map, pull to refresh',
+    changes: [
+      'Ideas: a copy button (⧉) next to Delete copies just that idea. Edit changes an idea, and tapping the idea box does too. Press and hold an idea, then drag it to reorder.',
+      'The 🏆 is now a small badge by the name instead of its own line, so cards stay compact. Tap it to see what it means: the exercise, the day, the result, what it beat, and any notes.',
+      'The heat map now covers the past year. Swipe it left and right.',
+      'Pull down from the top of any page to check for a new version of the app and sync.',
+    ],
+  },
+  {
     number: 'V38',
     date: '2026-12-04',
     title: 'Weight goal without the percentage',
