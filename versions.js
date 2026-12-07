@@ -1,6 +1,17 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V40',
+    date: '2026-12-07',
+    title: 'Tap the cards to filter, golden bests, categories, goal badge',
+    changes: [
+      'Tap Goals Reached, Personal Bests Beaten or Tried at the top of Bests to show only those Bests. Tap the card again to show all.',
+      'A Best is golden when you set a lifetime Personal Best on it this year. Beat every one in the same year and the whole page turns gold with confetti. Each new year starts fresh, so in 2028 it is all back to chase.',
+      'Give each Best a category you create (Push, Pull, Run…). Filter the Bests page by category, and by Done or In Progress at the same time. Manage Categories is at the bottom of the page.',
+      'No more “6 sec to go” on the cards. When you reach a goal, a 🎯 appears next to the 🏆. Tap it for the details.',
+    ],
+  },
+  {
     number: 'V39',
     date: '2026-12-06',
     title: 'Ideas tools, trophy details, scrolling heat map, pull to refresh',

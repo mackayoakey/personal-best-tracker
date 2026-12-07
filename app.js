@@ -53,6 +53,8 @@ const state = {
   eSearch: false, // search box open on Exercises
   showArchived: false,
   bStatus: 'all', // Bests filter: all, done, progress, idle
+  bKpi: '', // Bests filter from the three cards at the top: '', goals, records, tried
+  bCat: '', // Bests filter by category ('' = all, '__none__' = no category)
   runMetric: 'pace', // Running chart: pace, efficiency, hr, distance
   runRange: '12m', // 12m, year, all
   runBand: 'all', // distance filter
@@ -482,23 +484,46 @@ function dashboardView() {
   }
   const sum = core.yearSummary(state.data, today);
   const counts = { all: list.length, done: 0, progress: 0, idle: 0 };
-  const levels = new Map(list.map((a) => [a.id, core.standing(a, today).level]));
+  const stands = new Map(list.map((a) => [a.id, core.standing(a, today)]));
+  const levels = new Map(list.map((a) => [a.id, stands.get(a.id).level]));
   for (const l of levels.values()) counts[l] += 1;
   const filter = counts[state.bStatus] || state.bStatus === 'all' ? state.bStatus : 'all';
-  const shown = finderList('b', list).filter((a) => filter === 'all' || levels.get(a.id) === filter);
+  // The three cards at the top filter the list when tapped; a category chip narrows it further.
+  if (!KPI_FILTERS[state.bKpi]) state.bKpi = '';
+  const cats = state.data.bestCategories.filter((c) => list.some((a) => a.category === c));
+  const hasNoCat = list.some((a) => !a.category);
+  const catFilters = [['', 'All'], ...cats.map((c) => [c, c])];
+  if (hasNoCat && cats.length) catFilters.push(['__none__', 'Other']);
+  if (!catFilters.some(([v]) => v === state.bCat)) state.bCat = '';
+  const shown = finderList('b', list)
+    .filter((a) => filter === 'all' || levels.get(a.id) === filter)
+    .filter((a) => !state.bKpi || KPI_FILTERS[state.bKpi].test(stands.get(a.id)))
+    .filter((a) => !state.bCat || (state.bCat === '__none__' ? !a.category : a.category === state.bCat));
+  const filtered = filter !== 'all' || state.bKpi || state.bCat || state.bQ.trim();
+  const allGold = sum.total > 0 && sum.records === sum.total;
+  const kpi = (key, big, label) =>
+    `<button type="button" class="kpi${state.bKpi === key ? ' on' : ''}" data-action="b-kpi" data-kpi="${key}" aria-pressed="${state.bKpi === key}"><strong>${big}</strong><span>${label}</span></button>`;
+  const catChips = cats.length
+    ? `<div class="chips cat-chips" role="group" aria-label="Filter by category">${catFilters
+        .map(([v, l]) => `<button type="button" class="chip${state.bCat === v ? ' active' : ''}" data-action="b-cat" data-value="${esc(v)}">${esc(l)}</button>`)
+        .join('')}</div>`
+    : '';
   const hint = list.length > 1 && canReorder('b') && filter === 'all' ? '<p class="hint">Tip: press and hold a tile, then drag to reorder.</p>' : '';
   return `${tabsView('bests')}
     ${notice}
     <section class="hero">
       <h1>${greeting()} ${greetingIcon()}</h1>
     </section>
-    <section class="glance" aria-label="${sum.year} at a glance">
-      <div><strong>${sum.goals ? `${sum.goalsReached}<small>/${sum.goals}</small>` : '—'}</strong><span>${sum.goals ? 'Goals reached' : 'No goals set'}</span></div>
-      <div><strong>${sum.records}</strong><span>Personal Bests beaten</span></div>
-      <div><strong>${sum.active}<small>/${sum.total}</small></strong><span>Tried in ${sum.year}</span></div>
+    <section class="glance${allGold ? ' gold' : ''}" aria-label="${sum.year} at a glance">
+      ${kpi('goals', sum.goals ? `${sum.goalsReached}<small>/${sum.goals}</small>` : '—', sum.goals ? 'Goals reached' : 'No goals set')}
+      ${kpi('records', `${sum.records}${allGold ? '<small>/' + sum.total + '</small>' : ''}`, 'Personal Bests beaten')}
+      ${kpi('tried', `${sum.active}<small>/${sum.total}</small>`, `Tried in ${sum.year}`)}
     </section>
+    ${allGold ? `<button type="button" class="gold-banner" data-action="celebrate">🏆 Every Best Is a Lifetime Best in ${sum.year}!</button>` : ''}
+    ${state.bKpi ? `<p class="kpi-note">Showing: ${KPI_FILTERS[state.bKpi].label}. <button type="button" class="link" data-action="b-kpi" data-kpi="${state.bKpi}">Show All</button></p>` : ''}
+    ${catChips}
     <div class="toolbar">${finderHTML('b', list.length, statusFilterHTML(filter, counts)) || '<span></span>'}${viewToggle('bests', state.bView)}</div>
-    ${shown.length || !list.length ? '' : `<p class="sub">${filter === 'all' ? 'Nothing matches your search.' : 'Nothing here right now.'}</p>`}
+    ${shown.length || !list.length ? '' : `<p class="sub">${filtered && (filter !== 'all' || state.bKpi || state.bCat) ? 'Nothing here right now.' : 'Nothing matches your search.'}</p>`}
     ${
       state.bView === 'list'
         ? `<div class="rows">${shown.map((a) => bestRow(a, today)).join('')}</div>
@@ -513,8 +538,16 @@ function dashboardView() {
     </div>`
     }
     ${hint}
-    ${archivedHTML('b', archived)}`;
+    ${archivedHTML('b', archived)}
+    <p class="hint"><button class="link" type="button" data-action="manage-categories" data-scope="b">Manage Categories</button></p>`;
 }
+
+// What each of the three cards at the top of the Bests page shows when tapped.
+const KPI_FILTERS = {
+  goals: { label: 'Goals reached', test: (st) => Boolean(st.goal?.reached) },
+  records: { label: 'Personal Bests beaten', test: (st) => hasTrophy(st) },
+  tried: { label: 'Tried this year', test: (st) => st.attempted },
+};
 
 function goalButtonLabel(a) {
   return a.target == null ? '🎯 Set a Goal' : '🎯 Edit Goal';
@@ -594,20 +627,12 @@ function goalParts(a, st, today) {
   return { main: `${gapText(g.gap, a)} to go`, meta: [`${st.year} goal ${target}`, days], reached: false };
 }
 
-const goalLineText = (a, st, today) => {
-  const p = goalParts(a, st, today);
-  return p ? `🎯 ${[p.main, p.meta.find(Boolean)].filter(Boolean).join(' · ')}` : '';
-};
-
-function goalRowHTML(a, st, today) {
-  const p = goalParts(a, st, today);
-  if (!p) return '';
-  return `<div class="goal-row${p.reached ? ' good' : ''}"><span class="goal-main">🎯 ${p.main}</span><span class="goal-meta">${p.meta.filter(Boolean).join(' · ')}</span></div>`;
-}
-
 // The record line: beat it, a new best this year, or how far this year's best is behind it.
 const hasTrophy = (st) => st.record === 'beaten' || st.record === 'new';
 const trophyBtn = (a) => `<button class="trophy" type="button" data-action="trophy" data-id="${a.id}" aria-label="Personal Best details" title="What does this mean?">🏆</button>`;
+// A 🎯 beside the 🏆 once this year's goal is reached. Tap it for the details; the card no longer counts down "to go".
+const goalBtn = (a) => `<button class="trophy goal-badge" type="button" data-action="goal-info" data-id="${a.id}" aria-label="Goal reached details" title="Goal reached">🎯</button>`;
+const badgesHTML = (a, st) => `${hasTrophy(st) ? trophyBtn(a) : ''}${st.goal?.reached ? goalBtn(a) : ''}`;
 
 function recordLineText(a, st) {
   if (st.record === 'beaten') return 'You beat your Personal Best';
@@ -617,12 +642,12 @@ function recordLineText(a, st) {
 }
 
 // The one line a compact row has room for: the most useful thing to know.
-function headlineText(a, st, today) {
-  if (st.goal) return goalLineText(a, st, today);
+function headlineText(a, st) {
   const rec = recordLineText(a, st);
   if (rec) return rec;
   if (a.neverDone && !a.attempts.length) return '🆕 Never done · first attempt is a Personal Best';
-  return st.attempted ? `Logged in ${st.year} · no goal set` : `No attempts in ${st.year} yet`;
+  if (st.attempted) return st.goal ? `Logged in ${st.year}` : `Logged in ${st.year} · no goal set`;
+  return `No attempts in ${st.year} yet`;
 }
 
 const levelIcon = (st) => `<span class="lvl ${st.level}" title="${LEVEL_LABEL[st.level]}" aria-label="${LEVEL_LABEL[st.level]}">${LEVEL_ICON[st.level]}</span>`;
@@ -645,7 +670,6 @@ function cardView(a, today) {
   const prog = core.progress(a);
   const tr = core.trend(a);
   const pct = prog ? Math.round(prog.fraction * 100) : 0;
-  const goalBlock = st.goal ? goalRowHTML(a, st, today) : '';
   const noGoal = st.goal ? '' : `No ${st.year} goal. <button class="link" type="button" data-action="set-goal" data-id="${a.id}">Set one</button>`;
   const recordLine = recordLineText(a, st);
   const spark =
@@ -657,17 +681,16 @@ function cardView(a, today) {
           goalDay: a.goalDate ? core.dayNumber(a.goalDate) : null,
         });
   return `
-    <article class="card compact lvl-${st.level}" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
+    <article class="card compact lvl-${st.level}${hasTrophy(st) ? ' gold' : ''}" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
       <div class="card-body">
         <div class="card-head">
           ${levelIcon(st)}
           <h2>${esc(a.name)}</h2>
-          ${hasTrophy(st) ? trophyBtn(a) : ''}
+          ${badgesHTML(a, st)}
           <button class="btn primary small" type="button" data-action="log" data-id="${a.id}">＋ Log</button>
         </div>
         ${miniStats(a)}
         ${prog && st.attempted ? `<div class="progress thin${st.goal?.reached ? ' done' : ''}" role="img" aria-label="${pct} percent of the way to your goal"><span style="width:${pct}%"></span></div>` : ''}
-        ${goalBlock}
         <ul class="card-lines">
           ${noGoal ? `<li>${noGoal}</li>` : ''}
           ${recordLine && !hasTrophy(st) ? `<li>${recordLine}</li>` : ''}
@@ -684,11 +707,11 @@ function bestRow(a, today) {
   const pct = prog ? Math.round(prog.fraction * 100) : 0;
   const shown = st.yearBest ?? null;
   return `
-    <article class="row-card lvl-${st.level}" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
+    <article class="row-card lvl-${st.level}${hasTrophy(st) ? ' gold' : ''}" data-action="open" data-id="${a.id}"${reorderAttr('b')}>
       ${levelIcon(st)}
       <div class="row-main">
-        <strong>${esc(a.name)}${hasTrophy(st) ? trophyBtn(a) : ''}</strong>
-        <span class="sub row-line">${headlineText(a, st, today)}</span>
+        <strong>${esc(a.name)}${badgesHTML(a, st)}</strong>
+        <span class="sub row-line">${headlineText(a, st)}</span>
         ${prog && st.attempted ? `<div class="progress thin${st.goal?.reached ? ' done' : ''}"><span style="width:${pct}%"></span></div>` : ''}
       </div>
       <div class="row-side">
@@ -755,7 +778,7 @@ function detailView(a) {
     <header class="detail-head">
       <div>
         <h1>${esc(a.name)}</h1>
-        <p class="sub">${a.direction === 'lower' ? 'Lower is better' : 'Higher is better'}${a.unit ? ` · ${esc(a.unit)}` : ''}</p>
+        <p class="sub">${a.direction === 'lower' ? 'Lower is better' : 'Higher is better'}${a.unit ? ` · ${esc(a.unit)}` : ''}${a.category ? ` · ${esc(a.category)}` : ''}</p>
         ${badges(a) ? `<div class="badges">${badges(a)}</div>` : ''}
       </div>
     </header>
@@ -2219,6 +2242,7 @@ function render() {
   addBtn.textContent = '＋ Log';
   addBtn.setAttribute('aria-label', 'Log weight, a Best or an exercise');
   addBtn.hidden = false;
+  if (route.name === 'dashboard' || !route.name) setTimeout(() => celebrateYear(false), 700);
 }
 
 // ---------- weight ----------
@@ -3024,6 +3048,16 @@ function activityFields(a) {
       hint: 'Racing the clock? Pick lower or shorter. Holding as long as you can, like a dead hang? Pick higher or longer.',
       hintTime: true,
     },
+    {
+      name: 'category',
+      type: 'combo',
+      label: 'Category (Optional)',
+      value: a?.category ?? '',
+      options: [['', 'No Category'], ...state.data.bestCategories.map((c) => [c, c])],
+      customLabel: 'Add New Category…',
+      customFieldLabel: 'New Category',
+      placeholder: 'Push, Pull, Run…',
+    },
     { type: 'section', title: '2 · Goal (Optional)', note: `A target to beat in ${core.currentYear()}. Skip it for now and add one any time from the Best’s page.` },
     {
       name: 'target',
@@ -3043,17 +3077,24 @@ function openActivityDialog(id = null) {
     submitLabel: existing ? 'Save Changes' : 'Create Activity',
     onSubmit: (raw) => {
       const unit = comboValue(raw, 'unit');
-      const { error, value } = core.parseActivityInput({ ...raw, unit, trackOnly: false });
+      const { error, value } = core.parseActivityInput({ ...raw, unit, category: comboValue(raw, 'category'), trackOnly: false });
       if (error) return error;
       value.startBest = existing?.startBest ?? null; // the Personal Best is edited by tapping it on the Best's page
+      const addCategory = (d) => {
+        const known = d.bestCategories.find((c) => c.toLowerCase() === value.category.toLowerCase());
+        if (known) value.category = known;
+        else if (value.category) d.bestCategories.push(value.category);
+      };
       if (existing) {
         commit((d) => {
           core.rememberUnit(d, value.unit);
+          addCategory(d);
           core.updateActivity(core.findActivity(d, id), value);
         });
       } else {
         commit((d) => {
           core.rememberUnit(d, value.unit);
+          addCategory(d);
           core.createActivity(d, value);
         });
         location.hash = '#/';
@@ -3188,6 +3229,31 @@ function showTrophy(id) {
   </div>`;
   pop.onclick = (e) => {
     if (e.target === pop || e.target.closest('[data-confirm-no]') || e.target.closest('a')) pop.close();
+  };
+  if (!pop.open) pop.showModal();
+}
+
+// Tapping the 🎯 shows how the goal was reached.
+function showGoalInfo(id) {
+  const a = core.findActivity(state.data, id);
+  if (!a) return;
+  const st = core.standing(a, core.todayISO());
+  const t = core.goalReachedAttempt(a);
+  if (!st.goal?.reached || !t) return;
+  const rows = [['Exercise', esc(a.name)], [`${st.year} Goal`, fmtValueHTML(a.target, a.unit)], ['Reached With', fmtValueHTML(t.result, a.unit)], ['Reached On', esc(fmtDate(t.date))]];
+  if (a.goalDate) rows.push(['Goal Date', esc(fmtDate(a.goalDate))]);
+  if (st.yearBest) rows.push([`${st.year} Best`, fmtValueHTML(st.yearBest.value, a.unit)]);
+  if (t.tags?.length) rows.push(['Tags', esc(t.tags.join(', '))]);
+  if (t.notes) rows.push(['Notes', esc(t.notes)]);
+  const pop = $('#confirm');
+  pop.innerHTML = `<div class="confirm-box trophy-pop">
+    <h2>🎯 Goal Reached</h2>
+    <p class="sub">${esc(`You hit your ${st.year} goal on ${a.name}.`)}</p>
+    <dl class="trophy-details">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    <div class="confirm-actions"><button type="button" class="btn primary" data-confirm-no>Done</button></div>
+  </div>`;
+  pop.onclick = (e) => {
+    if (e.target === pop || e.target.closest('[data-confirm-no]')) pop.close();
   };
   if (!pop.open) pop.showModal();
 }
@@ -3445,8 +3511,10 @@ function openExerciseDialog(id = null) {
   showHint();
 }
 
-function openCategoriesDialog() {
-  const cats = state.data.categories;
+function openCategoriesDialog(scope = 'e') {
+  const bests = scope === 'b';
+  const key = bests ? 'bestCategories' : 'categories';
+  const cats = state.data[key];
   openDialog(
     'Manage Categories',
     [
@@ -3454,7 +3522,7 @@ function openCategoriesDialog() {
       { name: 'cat_new', label: 'Add a Category', value: '', placeholder: 'Shoulders, Mobility…' },
     ],
     {
-      message: 'Exercises in a removed category are kept and move to “Other”.',
+      message: `${bests ? 'Bests' : 'Exercises'} in a removed category are kept and move to “Other”.`,
       submitLabel: 'Save Categories',
       onSubmit: (raw) => {
         const renames = new Map();
@@ -3471,8 +3539,8 @@ function openCategoriesDialog() {
         const added = String(raw.cat_new ?? '').trim();
         if (added && !next.some((c) => c.toLowerCase() === added.toLowerCase())) next.push(added);
         commit((d) => {
-          d.categories = next;
-          for (const e of d.exercises) if (e.category) e.category = renames.get(e.category) ?? e.category;
+          d[key] = next;
+          for (const e of bests ? d.activities : d.exercises) if (e.category) e.category = renames.get(e.category) ?? e.category;
         });
         return null;
       },
@@ -3862,6 +3930,78 @@ function afterAttempt(activity, result) {
   else if (ev.personalBest) celebrate(`🔥 New Personal Best on ${activity.name}!`);
   else if (ev.yearBest) celebrate(`🔥 New ${core.yearOf(result.attempt.date)} Best on ${activity.name}!`);
   else toast('Attempt logged ✓');
+  setTimeout(() => celebrateYear(false), 700);
+}
+
+// The 2027 goal: a lifetime Personal Best on every Best, all in one year. When the last one lands, the whole page
+// turns gold and confetti flies. It plays once a year on a device (tap the gold banner to see it again).
+function celebrateYear(force) {
+  const sum = core.yearSummary(state.data, core.todayISO());
+  if (!(sum.total > 0 && sum.records === sum.total)) return;
+  try {
+    if (!force) {
+      if (localStorage.getItem('pbt.goldYear') === String(sum.year)) return;
+      localStorage.setItem('pbt.goldYear', String(sum.year));
+    }
+  } catch {
+    // storage unavailable: still celebrate
+  }
+  toast(`🏆 Every Best is a lifetime Personal Best in ${sum.year}! You did it!`);
+  goldConfetti();
+}
+
+function goldConfetti() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const cv = document.createElement('canvas');
+  cv.className = 'gold-confetti';
+  cv.setAttribute('aria-hidden', 'true');
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = innerWidth;
+  const h = innerHeight;
+  cv.width = w * dpr;
+  cv.height = h * dpr;
+  document.body.append(cv);
+  const g = cv.getContext('2d');
+  g.scale(dpr, dpr);
+  const colors = ['#ffd54a', '#f5b301', '#fff0a8', '#ffb300', '#ffffff', '#ff9e1b'];
+  const bits = [];
+  const add = (x, y, vx, vy) =>
+    bits.push({ x, y, vx, vy, w: 6 + Math.random() * 7, h: 9 + Math.random() * 8, r: Math.random() * 6, vr: Math.random() * 0.4 - 0.2, c: colors[(Math.random() * colors.length) | 0], t: 0, star: Math.random() < 0.18 });
+  // Two cannons from the bottom corners, then a long shower from the top.
+  for (let i = 0; i < 110; i++) {
+    const a = (Math.random() * 0.5 + 0.2) * Math.PI;
+    const sp = 11 + Math.random() * 10;
+    add(0, h, Math.cos(a) * sp, -Math.sin(a) * sp);
+    add(w, h, -Math.cos(a) * sp, -Math.sin(a) * sp);
+  }
+  for (let i = 0; i < 120; i++) add(Math.random() * w, -20 - Math.random() * h * 0.6, Math.random() * 2 - 1, 2 + Math.random() * 3);
+  const start = performance.now();
+  const frame = (now) => {
+    const el = now - start;
+    g.clearRect(0, 0, w, h);
+    let alive = 0;
+    for (const b of bits) {
+      b.vy += 0.28;
+      b.vx *= 0.992;
+      b.x += b.vx;
+      b.y += b.vy;
+      b.r += b.vr;
+      if (b.y > h + 30) continue;
+      alive++;
+      g.save();
+      g.translate(b.x, b.y);
+      g.rotate(b.r);
+      g.globalAlpha = Math.max(0, Math.min(1, 1 - (el - 4500) / 1500));
+      g.fillStyle = b.c;
+      if (b.star) g.fillText('★', 0, 0);
+      else g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h * Math.abs(Math.cos(b.r * 2)) + 2);
+      g.restore();
+    }
+    if (alive && el < 6000) requestAnimationFrame(frame);
+    else cv.remove();
+  };
+  g.font = '16px sans-serif';
+  requestAnimationFrame(frame);
 }
 
 // ---------- tags ----------
@@ -3932,6 +4072,20 @@ function onViewClick(e) {
       break;
     case 'trophy':
       showTrophy(id);
+      break;
+    case 'goal-info':
+      showGoalInfo(id);
+      break;
+    case 'b-kpi':
+      state.bKpi = state.bKpi === el.dataset.kpi ? '' : el.dataset.kpi;
+      render();
+      break;
+    case 'b-cat':
+      state.bCat = el.dataset.value;
+      render();
+      break;
+    case 'celebrate':
+      celebrateYear(true);
       break;
     case 'never-done':
       commit((d) => {
@@ -4015,7 +4169,7 @@ function onViewClick(e) {
       render();
       break;
     case 'manage-categories':
-      openCategoriesDialog();
+      openCategoriesDialog(scope === 'b' ? 'b' : 'e');
       break;
     case 'flip-direction':
       flipDirection(id);

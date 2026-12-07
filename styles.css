@@ -983,3 +983,20 @@ html, body { overflow-x: clip; }
 .ptr.spin { animation: ptrspin 0.9s linear infinite; }
 @keyframes ptrspin { to { transform: translate(-50%, 56px) rotate(360deg); } }
 html, body { overscroll-behavior-y: contain; }
+
+/* V40: tappable cards at the top, golden lifetime bests, Best categories, goal badge */
+.glance .kpi { appearance: none; font: inherit; color: inherit; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: grid; gap: 2px; cursor: pointer; align-content: start; }
+.glance .kpi strong { font-size: 1.55rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.glance .kpi strong small { font-size: 0.95rem; color: var(--muted); font-weight: 600; }
+.glance .kpi span { color: var(--muted); font-size: 0.76rem; line-height: 1.25; }
+.glance .kpi.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: var(--panel-2); }
+.kpi-note { margin: -6px 0 12px; color: var(--muted); font-size: 0.9rem; }
+.cat-chips { margin: 0 0 10px; flex: none; }
+.card.gold, .row-card.gold { border-color: #f5c242; box-shadow: 0 0 0 1px #f5c242, 0 0 16px rgba(245, 194, 66, 0.3); background-image: linear-gradient(180deg, rgba(245, 194, 66, 0.1), transparent 55%); }
+.glance.gold .kpi { border-color: #f5c242; box-shadow: 0 0 0 1px #f5c242, 0 0 14px rgba(245, 194, 66, 0.35); background-image: linear-gradient(180deg, rgba(245, 194, 66, 0.16), transparent 70%); }
+.glance.gold .kpi strong { color: #ffd54a; }
+.gold-banner { display: block; width: 100%; margin: -4px 0 14px; padding: 11px 14px; border-radius: 14px; border: 1px solid #f5c242; background: linear-gradient(90deg, #6b4e0b, #a97a12 50%, #6b4e0b); background-size: 200% 100%; color: #fff6d6; font: inherit; font-weight: 700; cursor: pointer; animation: gold-shimmer 3.2s linear infinite; }
+@keyframes gold-shimmer { to { background-position: -200% 0; } }
+.gold-confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 200; }
+.goal-badge { margin-left: -2px; }
+@media (prefers-reduced-motion: reduce) { .gold-banner { animation: none; } }

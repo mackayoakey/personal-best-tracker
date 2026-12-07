@@ -62,7 +62,7 @@ export function rememberUnit(data, unit) {
 }
 
 export function emptyData() {
-  return { version: SCHEMA_VERSION, activities: [], ideas: [], exercises: [], categories: [...DEFAULT_CATEGORIES], customUnits: [], tags: [...DEFAULT_TAGS] };
+  return { version: SCHEMA_VERSION, activities: [], ideas: [], exercises: [], categories: [...DEFAULT_CATEGORIES], bestCategories: [], customUnits: [], tags: [...DEFAULT_TAGS] };
 }
 
 export function newId() {
@@ -544,6 +544,7 @@ export function parseActivityInput(raw) {
       name,
       unit,
       direction: raw.direction === 'lower' ? 'lower' : 'higher',
+      category: String(raw.category ?? '').trim(),
       trackOnly,
       target: trackOnly ? null : target,
       goalYear: trackOnly || target === null ? null : year,
@@ -1157,6 +1158,7 @@ export function normalizeData(raw, today = todayISO()) {
       .filter((g) => g && Number.isInteger(Number(g.year)) && Number.isFinite(Number(g.target)))
       .map((g) => ({ year: Number(g.year), target: Number(g.target), goalDate: g.goalDate ?? null }))
       .sort((x, y) => x.year - y.year),
+    category: typeof a.category === 'string' ? a.category.trim() : '',
     archived: Boolean(a.archived),
     milestones: (Array.isArray(a.milestones) ? a.milestones : []).map(Number).filter(Number.isFinite),
   }));
@@ -1191,6 +1193,8 @@ export function normalizeData(raw, today = todayISO()) {
   const clean = (list) => [...new Set((Array.isArray(list) ? list : []).map((c) => String(c).trim()).filter(Boolean))];
   let categories = Array.isArray(raw.categories) ? clean(raw.categories) : [...DEFAULT_CATEGORIES];
   for (const e of exercises) if (e.category && !categories.includes(e.category)) categories.push(e.category);
+  const bestCategories = clean(raw.bestCategories);
+  for (const a of activities) if (a.category && !bestCategories.includes(a.category)) bestCategories.push(a.category);
   const customUnits = clean(raw.customUnits).map(normalizeUnit);
 
   const tags = Array.isArray(raw.tags) ? cleanTags(raw.tags) : [...DEFAULT_TAGS];
@@ -1204,7 +1208,7 @@ export function normalizeData(raw, today = todayISO()) {
   // Weight tracking (weigh-ins and a goal) is cleaned up by weight.js when read.
   const weight = raw.weight && typeof raw.weight === 'object' ? raw.weight : undefined;
 
-  return { version: SCHEMA_VERSION, activities, ideas, exercises, categories, customUnits, tags, ...(strava ? { strava } : {}), ...(weight ? { weight } : {}) };
+  return { version: SCHEMA_VERSION, activities, ideas, exercises, categories, bestCategories, customUnits, tags, ...(strava ? { strava } : {}), ...(weight ? { weight } : {}) };
 }
 
 // ---------- standing: what is done and what is left, at a glance ----------
@@ -1226,8 +1230,11 @@ export function standing(activity, today = todayISO()) {
   }
   let record = null;
   let recordGap = null;
-  if (activity.beaten) record = 'beaten';
-  else if (pb && pb.source === 'attempt' && yearOf(pb.date) === year && attempted) {
+  // A lifetime best counts for the year it was set in (V40), so every January starts clean: a Personal Best set in
+  // 2026 shows no 🏆 in 2027 until a 2027 attempt sets a new one.
+  const setThisYear = Boolean(pb && pb.source === 'attempt' && yearOf(pb.date) === year);
+  if (activity.beaten && setThisYear) record = 'beaten';
+  else if (setThisYear && attempted) {
     // Only a "new" best when there was something earlier to beat, unless it was marked as never done before.
     const earlier = bestBefore(activity, findAttempt(activity, pb.attemptId));
     if (earlier !== null || activity.neverDone) record = 'new';
@@ -1238,6 +1245,12 @@ export function standing(activity, today = todayISO()) {
   }
   const level = goal?.reached || (!goal && (record === 'beaten' || record === 'new')) ? 'done' : attempted ? 'progress' : 'idle';
   return { level, goal, record, recordGap, yearBest: yb, personalBest: pb, attempted, year };
+}
+
+// The attempt that reached this year's goal: the first one in the goal year that meets the target (null when not reached).
+export function goalReachedAttempt(activity) {
+  if (activity.target == null) return null;
+  return sortAttempts(goalAttempts(activity)).find((t) => meetsTarget(t.result, activity.target, activity.direction)) ?? null;
 }
 
 // Totals for the top of the Bests page.
