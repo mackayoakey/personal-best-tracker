@@ -962,3 +962,24 @@ html, body { overflow-x: clip; }
 
 /* V38: weight goal shows where it started and where it ends, not a percentage */
 .goal-range { display: flex; justify-content: space-between; margin: 4px 0 0; font-size: 0.85rem; color: var(--muted); }
+
+/* V39 */
+.idea { cursor: pointer; }
+.idea.editing { cursor: default; }
+.idea.editing textarea { width: 100%; }
+.idea-btns { display: inline-flex; align-items: center; gap: 14px; }
+.icon-btn { font-size: 1.15rem; line-height: 1; padding: 2px 4px; }
+.idea.dragging { opacity: 0.92; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); z-index: 2; position: relative; }
+.trophy { background: none; border: 0; padding: 0 4px; margin: 0; font-size: 1.1rem; line-height: 1; cursor: pointer; vertical-align: baseline; }
+.card-head .trophy { margin-left: -4px; flex: none; }
+.trophy-details { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 16px; font-size: 0.95rem; }
+.trophy-details dt { color: var(--muted, #9aa0a6); }
+.trophy-details dd { margin: 0; overflow-wrap: anywhere; }
+.heat-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 6px; overscroll-behavior-x: contain; }
+.heat-scroll .heat-grid { width: max-content; }
+.heat-scroll .heat-dow { position: sticky; left: 0; background: var(--panel, #16181c); z-index: 1; padding-right: 6px; }
+.ptr { position: fixed; top: -40px; left: 50%; transform: translate(-50%, 0); width: 38px; height: 38px; border-radius: 50%; background: var(--panel-2, #23262b); color: var(--text, #fff); display: grid; place-items: center; font-size: 1.2rem; z-index: 50; opacity: 0; pointer-events: none; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
+.ptr.ready { color: var(--accent); }
+.ptr.spin { animation: ptrspin 0.9s linear infinite; }
+@keyframes ptrspin { to { transform: translate(-50%, 56px) rotate(360deg); } }
+html, body { overscroll-behavior-y: contain; }

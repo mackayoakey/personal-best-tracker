@@ -254,6 +254,12 @@ function bestBefore(activity, attempt, year = null) {
   return best;
 }
 
+// The best result before a given attempt (null if there was none).
+export function previousBest(activity, attemptId) {
+  const t = findAttempt(activity, attemptId);
+  return t ? bestBefore(activity, t) : null;
+}
+
 // Earlier years, newest first: { year, best, goal } where goal is that year's archived goal (or null).
 export function pastYears(activity, today = todayISO()) {
   const now = currentYear(today);
@@ -1095,9 +1101,17 @@ export function newIdea(text) {
   return { id: newId(), text: text.trim(), createdAt: Date.now() };
 }
 
-// Newest first.
+// Newest first, unless the person has dragged ideas into their own order (pos).
+// Ideas without a pos (brand new ones) come first.
 export function sortedIdeas(ideas) {
-  return [...ideas].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  return [...ideas].sort((a, b) => {
+    const ap = Number.isFinite(a.pos) ? a.pos : null;
+    const bp = Number.isFinite(b.pos) ? b.pos : null;
+    if (ap !== null && bp !== null) return ap - bp;
+    if (ap !== null) return 1;
+    if (bp !== null) return -1;
+    return (b.createdAt ?? 0) - (a.createdAt ?? 0);
+  });
 }
 
 // Plain text laid out so it can be pasted straight into a Claude chat.
@@ -1155,7 +1169,7 @@ export function normalizeData(raw, today = todayISO()) {
   const ideas = Array.isArray(raw.ideas)
     ? raw.ideas
         .filter((i) => i && typeof i.text === 'string' && i.text.trim())
-        .map((i) => ({ id: i.id ?? newId(), text: i.text, createdAt: Number(i.createdAt) || Date.now() }))
+        .map((i) => ({ id: i.id ?? newId(), text: i.text, createdAt: Number(i.createdAt) || Date.now(), ...(Number.isFinite(i.pos) ? { pos: i.pos } : {}) }))
     : [];
 
   const exercises = Array.isArray(raw.exercises)
