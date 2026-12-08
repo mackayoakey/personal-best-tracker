@@ -1,6 +1,18 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V41',
+    date: '2026-12-08',
+    title: 'Heavier lifts score higher, history search, done-today check, blank sessions',
+    changes: [
+      'The strength trend now rewards weight over reps. A heavier set with a few fewer reps scores higher than a lighter set with more reps, and assisted exercises work the same way (less assistance counts for more).',
+      'Exercises you have logged today get a ✓ and move to the end of the list, so you know to skip them.',
+      'Exercise history is cleaner: every set shows its own weight × reps, you can search by weight, reps, date or notes (try 135 or 135x8), and sort by newest, oldest, heaviest or most volume.',
+      'Log Session now always starts blank. Nothing is filled in from your last session.',
+      'Pull down to refresh feels smoother: the badge follows your finger with a rubber-band pull, the arrow turns, it springs back if you let go early, and it spins while it checks.',
+    ],
+  },
+  {
     number: 'V40',
     date: '2026-12-07',
     title: 'Tap the cards to filter, golden bests, categories, goal badge',
