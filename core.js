@@ -569,7 +569,11 @@ export function createActivity(data, input) {
 }
 
 export function updateActivity(activity, input) {
+  const flipped = input.direction !== undefined && input.direction !== activity.direction;
   Object.assign(activity, input);
+  // "Beaten" only switches on, so it has to be cleared when the meaning of "better" changes. Otherwise a Best that was
+  // set to the wrong direction (a plank as "lower is better") keeps saying it beat its Personal Best after you fix it (V41).
+  if (flipped) activity.beaten = false;
   return refreshFlags(activity);
 }
 
@@ -797,21 +801,23 @@ export function sessionChange(exercise) {
   return { dir: 'same', text: 'Same as last time' };
 }
 
-// One strength number per set blends weight and reps (estimated max, Epley formula),
-// so lifting more weight or doing more reps both count as progress.
-// Bodyweight sets (no weight) simply use their reps.
+// One strength number per set blends weight and reps, so lifting more weight or doing more reps both count as
+// progress, but weight counts for more (V41). Each rep adds only 2% (the classic Epley formula adds 3.3%), so a
+// heavier set with a few fewer reps scores higher than a lighter set with more reps:
+// 110 × 6 beats 100 × 10. Bodyweight sets (no weight) simply use their reps.
+export const REP_CREDIT = 50;
 export function setScore(set) {
-  return set.weight > 0 ? set.weight * (1 + set.reps / 30) : set.reps;
+  return set.weight > 0 ? set.weight * (1 + set.reps / REP_CREDIT) : set.reps;
 }
 
 export function sessionScore(session) {
   return Math.max(...session.sets.map(setScore));
 }
 
-// Assisted exercises: lower is better, so a set's score is the assistance spread over the reps
-// (less assistance or more reps both lower it).
-function assistScore(set) {
-  return set.weight / (1 + set.reps / 30);
+// Assisted exercises: lower is better, so a set's score is the assistance spread over the reps. Less assistance with
+// a few fewer reps beats more assistance with more reps, the same way as above.
+export function assistScore(set) {
+  return set.weight / (1 + set.reps / REP_CREDIT);
 }
 
 // level: 'none' | 'up' | 'down' | 'flat'. pct is the change along the trend line from first to last session.
@@ -1265,4 +1271,15 @@ export function yearSummary(data, today = todayISO()) {
     records: st.filter((s) => s.record === 'beaten' || s.record === 'new').length,
     active: st.filter((s) => s.attempted).length,
   };
+}
+
+// Does this Personal Best look like it was entered for the wrong direction? True when it is worse than every attempt
+// you have logged the way this Best counts "better", but better than all of them the other way round: a plank record
+// from years ago (5:00) against a lower-is-better Best whose attempts are all shorter (1:30).
+export function looksWrongDirection(activity, value) {
+  const results = activity.attempts.map((t) => t.result);
+  if (!results.length) return false;
+  const dir = activity.direction === 'lower' ? 'lower' : 'higher';
+  const other = dir === 'lower' ? 'higher' : 'lower';
+  return results.every((r) => isBetter(r, value, dir)) && results.every((r) => isBetter(value, r, other));
 }

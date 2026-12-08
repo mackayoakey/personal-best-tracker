@@ -49,6 +49,9 @@ const state = {
   bSort: 'manual',
   eQ: '',
   eSort: 'manual',
+  hFor: '', // exercise whose history search/sort is set
+  hQ: '', // history search text
+  hSort: 'newest', // history sort: newest, oldest, heaviest, volume
   bSearch: false, // search box open on Bests
   eSearch: false, // search box open on Exercises
   showArchived: false,
@@ -914,14 +917,20 @@ function trendPill(tr) {
   return `<span class="pill ${tr.level}">${arrow} ${label}${pct}</span>`;
 }
 
+// An exercise logged today gets a check mark and sinks to the end of the list (V41), so you know it is finished.
+const doneToday = (e) => e.sessions.some((s) => s.date === core.todayISO());
+const doneMark = '<span class="done-mark" role="img" aria-label="Done today">✓</span>';
+
 function exerciseTile(e) {
   const last = core.lastSession(e);
+  const done = doneToday(e);
   const tr = core.exerciseTrend(e);
   return `
-    <article class="card plain" data-action="open-exercise" data-id="${e.id}"${reorderAttr('e')}>
+    <article class="card plain${done ? ' done-today' : ''}" data-action="open-exercise" data-id="${e.id}"${done ? '' : reorderAttr('e')}>
       <div class="card-body">
         <div class="card-head">
           <h2>${esc(e.name)}</h2>
+          ${done ? doneMark : ''}
           ${e.category ? `<span class="chip static">${esc(e.category)}</span>` : ''}
         </div>
         ${
@@ -941,10 +950,11 @@ function exerciseTile(e) {
 function exerciseRow(e) {
   const last = core.lastSession(e);
   const tr = core.exerciseTrend(e);
+  const done = doneToday(e);
   return `
-    <article class="row-card ex-row" data-action="open-exercise" data-id="${e.id}"${reorderAttr('e')}>
+    <article class="row-card ex-row${done ? ' done-today' : ''}" data-action="open-exercise" data-id="${e.id}"${done ? '' : reorderAttr('e')}>
       <div class="row-main">
-        <strong>${esc(e.name)}</strong>
+        <strong>${esc(e.name)}${done ? ` ${doneMark}` : ''}</strong>
         <span class="sub">${[e.category, last ? fmtDateShort(last.date) : 'No sessions'].filter(Boolean).map(esc).join(' · ')}</span>
       </div>
       <div class="row-side">
@@ -975,7 +985,8 @@ function exercisesView() {
   const filters = [['', 'All'], ...cats.map((c) => [c, c])];
   if (hasNone && cats.length) filters.push(['__none__', 'Other']);
   if (!filters.some(([v]) => v === state.exFilter)) state.exFilter = '';
-  const shown = finderList('e', list.filter((e) => !state.exFilter || (state.exFilter === '__none__' ? !e.category : e.category === state.exFilter)));
+  const found = finderList('e', list.filter((e) => !state.exFilter || (state.exFilter === '__none__' ? !e.category : e.category === state.exFilter)));
+  const shown = [...found.filter((e) => !doneToday(e)), ...found.filter(doneToday)]; // done today goes last
 
   const chips = cats.length
     ? `<div class="chips" role="group" aria-label="Filter by category">${filters
@@ -1014,26 +1025,9 @@ function exerciseDetailView(e) {
         ? `Holding steady across ${tr.count} sessions.`
         : tr.lowerBetter
           ? `Effective assistance ${tr.level === 'up' ? 'down' : 'up'} ${Math.abs(tr.pct).toFixed(1)}% across ${tr.count} sessions.`
-          : `Estimated max ${tr.level === 'up' ? 'up' : 'down'} ${Math.abs(tr.pct).toFixed(1)}% across ${tr.count} sessions.`;
+          : `Strength score ${tr.level === 'up' ? 'up' : 'down'} ${Math.abs(tr.pct).toFixed(1)}% across ${tr.count} sessions.`;
 
-  const rows = history
-    .map(
-      (s) => `
-      <li class="attempt${best && s.id === best.session.id ? ' is-best' : ''}">
-        <div class="attempt-main">
-          <strong class="session-sets">${setsText(s.sets, e.unit, e.assisted)}</strong>
-          <span class="sub">${fmtDate(s.date)}</span>
-          ${best && s.id === best.session.id ? '<span class="badge">Best Top Set</span>' : ''}
-        </div>
-        ${s.notes ? `<p class="notes">${esc(s.notes)}</p>` : ''}
-        ${tagChipsHTML(s.tags)}
-        <div class="row-actions">
-          <button class="link" data-action="edit-session" data-id="${e.id}" data-session="${s.id}">Edit</button>
-          <button class="link danger" data-action="delete-session" data-id="${e.id}" data-session="${s.id}">Delete</button>
-        </div>
-      </li>`,
-    )
-    .join('');
+  if (state.hFor !== e.id) Object.assign(state, { hFor: e.id, hQ: '', hSort: 'newest' });
 
   return `
     <nav class="crumbs"><a href="#/exercises">← Exercises</a></nav>
@@ -1067,14 +1061,81 @@ function exerciseDetailView(e) {
 
     <section class="panel">
       <h2>Strength Trend</h2>
-      <p class="sub">${tr.lowerBetter ? 'Assistance and reps combine into one number where lower is better, so less assistance or more reps both count as progress.' : 'Weight and reps combine into one estimated-max number, so more weight or more reps both count as progress.'}</p>
+      <p class="sub">${tr.lowerBetter ? 'Assistance and reps combine into one number where lower is better. Less assistance counts for more than extra reps, so a little less assistance with a few fewer reps is still progress.' : 'Weight and reps combine into one number. Weight counts for more than reps, so a heavier set with a few fewer reps scores higher.'}</p>
       ${chartView({ unit: tr.weighted ? e.unit : 'reps', direction: tr.lowerBetter ? 'lower' : 'higher', target: null, startBest: null, attempts: [], trackOnly: true }, tr)}
     </section>
 
     <section class="panel">
       <h2>History</h2>
-      ${history.length ? `<ul class="attempts">${rows}</ul>` : '<p class="sub">No sessions yet. Tap “Log Session” to add your first.</p>'}
+      ${history.length ? historyHTML(e) : '<p class="sub">No sessions yet. Tap “Log Session” to add your first.</p>'}
     </section>`;
+}
+
+// ---------- exercise history (V41) ----------
+
+const HIST_SORTS = [['newest', 'Newest'], ['oldest', 'Oldest'], ['heaviest', 'Heaviest'], ['volume', 'Most Volume']];
+
+// Every word or number you type has to match. A number matches a weight or a rep count of any set ("135", "8");
+// "135x8" matches a set with both; other words match the date, notes and tags.
+function sessionMatches(s, q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = `${s.date} ${fmtDate(s.date)} ${s.notes ?? ''} ${(s.tags ?? []).join(' ')}`.toLowerCase();
+  return words.every((w) => {
+    const pair = w.match(/^(\d+(?:\.\d+)?)[x×](\d+)$/);
+    if (pair) return s.sets.some((x) => x.weight === Number(pair[1]) && x.reps === Number(pair[2]));
+    if (/^\d+(\.\d+)?$/.test(w)) return s.sets.some((x) => x.weight === Number(w) || x.reps === Number(w)) || text.includes(w);
+    return text.includes(w);
+  });
+}
+
+function historyRows(e) {
+  const best = core.bestSession(e);
+  const stat = (s) => core.sessionStats(s, e.assisted);
+  let list = core.sortSessions(e.sessions).reverse().filter((s) => sessionMatches(s, state.hQ));
+  if (state.hSort === 'oldest') list.reverse();
+  else if (state.hSort === 'heaviest') list.sort((a, b) => (e.assisted ? stat(a).topWeight - stat(b).topWeight : stat(b).topWeight - stat(a).topWeight) || stat(b).topReps - stat(a).topReps);
+  else if (state.hSort === 'volume') list.sort((a, b) => stat(b).volume - stat(a).volume || stat(b).totalReps - stat(a).totalReps);
+  if (!list.length) return '<li class="hist-empty sub">No sessions match.</li>';
+  return list
+    .map((s) => {
+      const isBest = best && s.id === best.session.id;
+      // Every set is listed with its own weight and reps.
+      const sets = s.sets.map((x) => `<span class="set-chip">${x.weight > 0 ? `<b>${fmtNum(x.weight)}</b>×${fmtNum(x.reps)}` : `<b>${fmtNum(x.reps)}</b> reps`}</span>`).join('');
+      return `
+      <li class="attempt hist-row${isBest ? ' is-best' : ''}">
+        <div class="hist-top">
+          <strong>${fmtDate(s.date)}</strong>${isBest ? '<span class="badge">Best Top Set</span>' : ''}
+          <span class="hist-actions">
+            <button class="link" data-action="edit-session" data-id="${e.id}" data-session="${s.id}">Edit</button>
+            <button class="link danger" data-action="delete-session" data-id="${e.id}" data-session="${s.id}">Delete</button>
+          </span>
+        </div>
+        <div class="hist-sets" aria-label="Sets">${sets}</div>
+        ${s.notes ? `<p class="notes">${esc(s.notes)}</p>` : ''}
+        ${tagChipsHTML(s.tags)}
+      </li>`;
+    })
+    .join('');
+}
+
+function historyHTML(e) {
+  const hasWeight = core.usesWeight(e);
+  const total = e.sessions.length;
+  return `
+    <div class="hist-bar">
+      <input type="search" data-hist-q placeholder="Search weight, reps, notes" value="${esc(state.hQ)}" autocomplete="off" aria-label="Search history">
+      <label class="finder-sym sort${state.hSort !== 'newest' ? ' on' : ''}"><span aria-hidden="true">⇅</span>
+        <select data-hist-sort aria-label="Sort history">${HIST_SORTS.filter(([v]) => hasWeight || v !== 'heaviest').map(([v, l]) => `<option value="${v}"${state.hSort === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      </label>
+    </div>
+    <p class="sub hist-key" data-hist-key>${hasWeight ? `Each set is weight${e.assisted ? ' (assist)' : ''} × reps, in ${esc(e.unit)}.` : 'Reps per set.'} <span data-hist-count>${histCount(e, total)}</span></p>
+    <ul class="attempts hist-list" data-hist-list>${historyRows(e)}</ul>`;
+}
+
+function histCount(e, total) {
+  const n = e.sessions.filter((s) => sessionMatches(s, state.hQ)).length;
+  return n === total ? `${total} session${total === 1 ? '' : 's'}` : `${n} of ${total}`;
 }
 
 function chartView(a, tr, range = 'all') {
@@ -3129,6 +3190,7 @@ function openActivityDialog(id = null) {
 function openOldBestDialog(id) {
   const a = core.findActivity(state.data, id);
   if (!a) return;
+  let askedDirection = false;
   const has = Boolean(a.startBest);
   const year = core.currentYear();
   openDialog(
@@ -3187,13 +3249,33 @@ function openOldBestDialog(id) {
         if (p.error) return p.error;
         if (p.value === null) return 'Enter your Personal Best.';
         if (!core.isISODate(raw.date)) return 'Pick a valid date.';
-        commit((d) => {
-          core.rememberUnit(d, unit);
-          const act = core.findActivity(d, id);
-          act.beaten = false;
-          core.updateActivity(act, { unit, startBest: { value: p.value, date: raw.date }, noOldBest: false, neverDone: false });
-        });
-        toast('Personal Best saved 🏆');
+        const save = (direction) => {
+          commit((d) => {
+            core.rememberUnit(d, unit);
+            const act = core.findActivity(d, id);
+            act.beaten = false;
+            core.updateActivity(act, { unit, startBest: { value: p.value, date: raw.date }, noOldBest: false, neverDone: false, ...(direction ? { direction } : {}) });
+          });
+          toast('Personal Best saved 🏆');
+        };
+        // A record that every logged attempt "beats" only because of the direction (a plank set to lower is better)
+        // is almost always a wrong direction, so ask before saving it that way (V41).
+        const cur = core.findActivity(state.data, id);
+        if (!askedDirection && cur && core.looksWrongDirection(cur, p.value)) {
+          const want = cur.direction === 'lower' ? 'higher' : 'lower';
+          confirmPop({
+            title: `Is ${want === 'higher' ? 'Higher or Longer' : 'Lower or Shorter'} Better?`,
+            message: `${core.formatValue(p.value, unit)} is ${want === 'higher' ? 'bigger' : 'smaller'} than everything you have logged, but ${cur.name} counts ${cur.direction === 'lower' ? 'lower or shorter' : 'higher or longer'} as better, so your attempts would count as beating it.`,
+            okLabel: `Switch to ${want === 'higher' ? 'Higher or Longer' : 'Lower or Shorter'}`,
+            onOk: () => {
+              save(want);
+              closeDialog();
+            },
+          });
+          askedDirection = true; // tapping Save again keeps the direction as it is
+          return `Check the direction: ${cur.name} treats ${cur.direction === 'lower' ? 'lower' : 'higher'} as better. Tap Save again to keep it that way.`;
+        }
+        save(null);
         return null;
       },
     },
@@ -3552,14 +3634,13 @@ function openSessionDialog(exerciseId, sessionId = null) {
   const e = core.findExercise(state.data, exerciseId);
   if (!e) return;
   const existing = sessionId ? e.sessions.find((s) => s.id === sessionId) : null;
-  // A new session starts from the last one, so you only change what moved.
-  const basis = existing ?? core.lastSession(e);
+  // A new session always starts blank (V41). Only editing an existing session shows its sets.
   // Sets that match the set above start empty, so they follow it when it changes.
-  const sets = basis
-    ? basis.sets.map((s, i) => ({
+  const sets = existing
+    ? existing.sets.map((s, i) => ({
         ...s,
-        weight: i > 0 && s.weight === basis.sets[i - 1].weight ? 0 : s.weight,
-        reps: i > 0 && s.reps === basis.sets[i - 1].reps ? '' : s.reps,
+        weight: i > 0 && s.weight === existing.sets[i - 1].weight ? 0 : s.weight,
+        reps: i > 0 && s.reps === existing.sets[i - 1].reps ? '' : s.reps,
       }))
     : [{}, {}, {}];
   const linked = !existing && e.linkedActivityId ? core.findActivity(state.data, e.linkedActivityId) : null;
@@ -3575,7 +3656,6 @@ function openSessionDialog(exerciseId, sessionId = null) {
     ],
     {
       draft: { kind: 'session', exerciseId, sessionId },
-      message: !existing && basis ? 'Started from your last session. Change what is different today.' : '',
       submitLabel: existing ? 'Save' : 'Log Session',
       secondary: existing ? { label: 'Delete', onClick: () => deleteSession(exerciseId, sessionId) } : null,
       onSubmit: (raw, form) => {
@@ -4557,6 +4637,12 @@ view.addEventListener('submit', onViewSubmit);
 view.addEventListener('keydown', onViewKeydown);
 // Search re-renders the list as you type; focus and caret are put back so typing is not interrupted.
 view.addEventListener('input', (e) => {
+  const hq = e.target.closest('[data-hist-q]');
+  if (hq) {
+    state.hQ = hq.value;
+    redrawHistory();
+    return;
+  }
   const box = e.target.closest('[data-finder]');
   if (!box) return;
   const scope = box.dataset.finder;
@@ -4568,7 +4654,23 @@ view.addEventListener('input', (e) => {
   again?.focus({ preventScroll: true });
   again?.setSelectionRange(pos, pos);
 });
+// Only the history list is redrawn, so the search box keeps focus and the page does not jump.
+function redrawHistory() {
+  const ex = core.findExercise(state.data, state.hFor);
+  const list = view.querySelector('[data-hist-list]');
+  if (!ex || !list) return;
+  list.innerHTML = historyRows(ex);
+  const count = view.querySelector('[data-hist-count]');
+  if (count) count.textContent = histCount(ex, ex.sessions.length);
+}
 view.addEventListener('change', (e) => {
+  const hs = e.target.closest('[data-hist-sort]');
+  if (hs) {
+    state.hSort = hs.value;
+    view.querySelector('.hist-bar .sort')?.classList.toggle('on', state.hSort !== 'newest');
+    redrawHistory();
+    return;
+  }
   const flt = e.target.closest('[data-status-filter]');
   if (flt) {
     state.bStatus = flt.value;
@@ -4690,54 +4792,83 @@ async function refreshNow() {
   return before;
 }
 (function pullToRefresh() {
+  // V41: a round badge follows your finger with rubber-band resistance, the arrow turns as you pull, it ticks when
+  // you pass the line, springs back when you let go early, and spins in place (at least a moment) while it checks.
   const ind = document.createElement('div');
   ind.className = 'ptr';
   ind.setAttribute('aria-hidden', 'true');
-  ind.textContent = '↓';
+  ind.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path class="ptr-arrow" d="M12 4v13M6 12l6 6 6-6"/></svg>';
   document.body.append(ind);
-  const THRESH = 70;
+  const arrow = ind.querySelector('.ptr-arrow');
+  const ARROW = arrow.getAttribute('d');
+  const RING = 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5'; // a circling arrow while checking
+  const THRESH = 64; // badge travel at which letting go refreshes
+  const MAX = 96; // the badge never goes further than this
+  const HOLD = 54; // where the badge rests while refreshing
   let startY = null;
   let pulling = false;
   let dist = 0;
   let busyRefresh = false;
-  const reset = () => {
+  let ready = false;
+  const place = (y, progress) => {
+    ind.style.transform = `translate(-50%, ${y}px) scale(${0.6 + 0.4 * Math.min(1, progress)})`;
+    ind.style.opacity = String(Math.min(1, progress * 1.4));
+    arrow.style.transform = `rotate(${Math.min(1, progress) * 180}deg)`;
+  };
+  const settle = () => {
+    ind.classList.remove('dragging', 'ready', 'spin');
     ind.style.transform = '';
-    ind.classList.remove('ready', 'spin');
     ind.style.opacity = '0';
+    arrow.style.transform = '';
+    arrow.setAttribute('d', ARROW);
     dist = 0;
     pulling = false;
+    ready = false;
     startY = null;
   };
   document.addEventListener('touchstart', (e) => {
     if (busyRefresh || e.touches.length !== 1 || state.dragging || window.scrollY > 0) return startY = null;
-    if (document.querySelector('dialog[open]') || e.target.closest?.('.heat-scroll, .leaflet-container, textarea, input, select')) return startY = null;
+    if (document.querySelector('dialog[open]') || e.target.closest?.('.heat-scroll, .leaflet-container, .hist-list, textarea, input, select')) return startY = null;
     startY = e.touches[0].clientY;
   }, { passive: true });
   document.addEventListener('touchmove', (e) => {
     if (startY === null || state.dragging) return;
     const dy = e.touches[0].clientY - startY;
-    if (dy <= 0 || window.scrollY > 0) { if (pulling) reset(); return; }
-    if (dy > 10) pulling = true;
-    if (!pulling) return;
+    if (dy <= 0 || window.scrollY > 0) { if (pulling) settle(); return; }
+    if (!pulling && dy < 8) return;
+    if (!pulling) { pulling = true; ind.classList.add('dragging'); }
     if (e.cancelable) e.preventDefault();
-    dist = Math.min(dy * 0.5, 100);
-    ind.style.opacity = String(Math.min(1, dist / THRESH));
-    ind.style.transform = `translate(-50%, ${dist}px)`;
-    ind.classList.toggle('ready', dist >= THRESH);
-    ind.textContent = dist >= THRESH ? '↻' : '↓';
+    // Rubber band: starts 1:1 under the finger and slows down toward MAX.
+    dist = MAX * (1 - Math.exp(-(dy - 8) / MAX));
+    place(dist - 40, dist / THRESH);
+    const nowReady = dist >= THRESH;
+    if (nowReady !== ready) {
+      ready = nowReady;
+      ind.classList.toggle('ready', ready);
+      if (ready) navigator.vibrate?.(10); // a small tick where the phone allows it
+    }
   }, { passive: false });
   const end = async () => {
-    if (!pulling) return reset();
-    const go = dist >= THRESH;
-    if (!go) return reset();
+    if (!pulling) return settle();
+    ind.classList.remove('dragging');
+    if (dist < THRESH) return settle(); // springs back with the CSS transition
     busyRefresh = true;
     ind.classList.add('spin');
-    ind.textContent = '↻';
-    ind.style.transform = `translate(-50%, ${THRESH * 0.8}px)`;
-    try { await refreshNow(); } finally { busyRefresh = false; reset(); }
+    arrow.setAttribute('d', RING);
+    place(HOLD, 1);
+    arrow.style.transform = '';
+    const started = Date.now();
+    try {
+      await refreshNow();
+      const wait = 700 - (Date.now() - started); // show the spinner long enough to read as "checked"
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    } finally {
+      busyRefresh = false;
+      settle();
+    }
   };
   document.addEventListener('touchend', end, { passive: true });
-  document.addEventListener('touchcancel', reset, { passive: true });
+  document.addEventListener('touchcancel', settle, { passive: true });
 })();
 
 if ('serviceWorker' in navigator) {
