@@ -3190,6 +3190,7 @@ function openActivityDialog(id = null) {
 function openOldBestDialog(id) {
   const a = core.findActivity(state.data, id);
   if (!a) return;
+  let askedDirection = false;
   const has = Boolean(a.startBest);
   const year = core.currentYear();
   openDialog(
@@ -3248,13 +3249,33 @@ function openOldBestDialog(id) {
         if (p.error) return p.error;
         if (p.value === null) return 'Enter your Personal Best.';
         if (!core.isISODate(raw.date)) return 'Pick a valid date.';
-        commit((d) => {
-          core.rememberUnit(d, unit);
-          const act = core.findActivity(d, id);
-          act.beaten = false;
-          core.updateActivity(act, { unit, startBest: { value: p.value, date: raw.date }, noOldBest: false, neverDone: false });
-        });
-        toast('Personal Best saved 🏆');
+        const save = (direction) => {
+          commit((d) => {
+            core.rememberUnit(d, unit);
+            const act = core.findActivity(d, id);
+            act.beaten = false;
+            core.updateActivity(act, { unit, startBest: { value: p.value, date: raw.date }, noOldBest: false, neverDone: false, ...(direction ? { direction } : {}) });
+          });
+          toast('Personal Best saved 🏆');
+        };
+        // A record that every logged attempt "beats" only because of the direction (a plank set to lower is better)
+        // is almost always a wrong direction, so ask before saving it that way (V41).
+        const cur = core.findActivity(state.data, id);
+        if (!askedDirection && cur && core.looksWrongDirection(cur, p.value)) {
+          const want = cur.direction === 'lower' ? 'higher' : 'lower';
+          confirmPop({
+            title: `Is ${want === 'higher' ? 'Higher or Longer' : 'Lower or Shorter'} Better?`,
+            message: `${core.formatValue(p.value, unit)} is ${want === 'higher' ? 'bigger' : 'smaller'} than everything you have logged, but ${cur.name} counts ${cur.direction === 'lower' ? 'lower or shorter' : 'higher or longer'} as better, so your attempts would count as beating it.`,
+            okLabel: `Switch to ${want === 'higher' ? 'Higher or Longer' : 'Lower or Shorter'}`,
+            onOk: () => {
+              save(want);
+              closeDialog();
+            },
+          });
+          askedDirection = true; // tapping Save again keeps the direction as it is
+          return `Check the direction: ${cur.name} treats ${cur.direction === 'lower' ? 'lower' : 'higher'} as better. Tap Save again to keep it that way.`;
+        }
+        save(null);
         return null;
       },
     },

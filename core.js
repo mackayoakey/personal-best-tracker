@@ -569,7 +569,11 @@ export function createActivity(data, input) {
 }
 
 export function updateActivity(activity, input) {
+  const flipped = input.direction !== undefined && input.direction !== activity.direction;
   Object.assign(activity, input);
+  // "Beaten" only switches on, so it has to be cleared when the meaning of "better" changes. Otherwise a Best that was
+  // set to the wrong direction (a plank as "lower is better") keeps saying it beat its Personal Best after you fix it (V41).
+  if (flipped) activity.beaten = false;
   return refreshFlags(activity);
 }
 
@@ -1267,4 +1271,15 @@ export function yearSummary(data, today = todayISO()) {
     records: st.filter((s) => s.record === 'beaten' || s.record === 'new').length,
     active: st.filter((s) => s.attempted).length,
   };
+}
+
+// Does this Personal Best look like it was entered for the wrong direction? True when it is worse than every attempt
+// you have logged the way this Best counts "better", but better than all of them the other way round: a plank record
+// from years ago (5:00) against a lower-is-better Best whose attempts are all shorter (1:30).
+export function looksWrongDirection(activity, value) {
+  const results = activity.attempts.map((t) => t.result);
+  if (!results.length) return false;
+  const dir = activity.direction === 'lower' ? 'lower' : 'higher';
+  const other = dir === 'lower' ? 'higher' : 'lower';
+  return results.every((r) => isBetter(r, value, dir)) && results.every((r) => isBetter(value, r, other));
 }

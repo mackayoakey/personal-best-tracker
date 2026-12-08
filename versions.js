@@ -3,8 +3,9 @@ export const VERSIONS = [
   {
     number: 'V41',
     date: '2026-12-08',
-    title: 'Heavier lifts score higher, history search, done-today check, blank sessions',
+    title: 'Plank Personal Best fix, heavier lifts score higher, history search, done-today check',
     changes: [
+      'Fixed a Personal Best from years ago not showing, and the Best saying you beat it. A hold like a plank set to “lower is better” treats a longer old record as worse than your recent attempts. Saving a Personal Best now asks when that looks like the wrong direction, and fixing the direction clears the “beaten” mark.',
       'The strength trend now rewards weight over reps. A heavier set with a few fewer reps scores higher than a lighter set with more reps, and assisted exercises work the same way (less assistance counts for more).',
       'Exercises you have logged today get a ✓ and move to the end of the list, so you know to skip them.',
       'Exercise history is cleaner: every set shows its own weight × reps, you can search by weight, reps, date or notes (try 135 or 135x8), and sort by newest, oldest, heaviest or most volume.',
