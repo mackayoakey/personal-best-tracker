@@ -1,6 +1,19 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V43',
+    date: '2026-12-14',
+    title: 'Stats polish: month lines, start date, Strava numbers, info for Volume',
+    changes: [
+      'Days Each Month: every month now shows its goal line. The 31-day months were cut off at the top of the bar.',
+      'A goal can start partway through the year: in Edit Goal, tap “Starts January 1 · Change”. Days before it don’t count and the dashed line starts there.',
+      'Strava numbers for the stats: Runs, Miles Run, Average Pace, Longest Run, Rides, Miles Ridden and Hours Moving. Runs and miles show by themselves once Strava sends runs.',
+      'Volume Lifted has a small ⓘ that explains it.',
+      '“Key Numbers” is now “At a Glance”, and Edit is a plain white pencil.',
+      'Retroactive Exercise reads “Mark a day you exercised”, on one line.',
+    ],
+  },
+  {
     number: 'V42',
     date: '2026-12-14',
     title: 'Stats page with a 2027 days goal, Retroactive Exercise, green done exercises, weighted bodyweight sets',

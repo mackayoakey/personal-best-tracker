@@ -1245,9 +1245,15 @@ export function normalizeData(raw, today = todayISO()) {
   for (const [y, n] of Object.entries(raw.dayGoals && typeof raw.dayGoals === 'object' ? raw.dayGoals : {})) {
     if (/^\d{4}$/.test(y) && Number(n) > 0) dayGoals[y] = Math.round(Number(n));
   }
+  const dayGoalStarts = {};
+  for (const [y, d] of Object.entries(raw.dayGoalStarts && typeof raw.dayGoalStarts === 'object' ? raw.dayGoalStarts : {})) {
+    if (/^\d{4}$/.test(y) && isISODate(d) && d.slice(0, 4) === y) dayGoalStarts[y] = d;
+  }
   const stats = {
     exerciseDays,
     dayGoals,
+    dayGoalStarts,
+    ...(Array.isArray(raw.statsStravaAdded) ? { statsStravaAdded: raw.statsStravaAdded.filter((k) => typeof k === 'string') } : {}),
     ...(Array.isArray(raw.statsKpis) ? { statsKpis: raw.statsKpis.filter((k) => typeof k === 'string') } : {}),
   };
 
