@@ -46,6 +46,20 @@ export function setDayGoal(data, year, goal) {
   if (goal == null) delete goals[String(year)];
   else goals[String(year)] = goal;
   data.dayGoals = goals;
+  if (goal == null) setDayGoalStart(data, year, null);
+}
+
+// Optional start date for a year's goal (V43), for a goal started partway through the year. null means January 1.
+export function dayGoalStart(data, year) {
+  const d = data.dayGoalStarts?.[String(year)];
+  return core.isISODate(d) && d.slice(0, 4) === String(year) && d !== `${year}-01-01` ? d : null;
+}
+
+export function setDayGoalStart(data, year, date) {
+  const starts = { ...(data.dayGoalStarts ?? {}) };
+  if (!date || date === `${year}-01-01`) delete starts[String(year)];
+  else starts[String(year)] = date;
+  data.dayGoalStarts = starts;
 }
 
 export const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -59,22 +73,26 @@ export function dayOfYear(iso) {
 
 // Everything the goal chart and the pace numbers need for one year.
 // elapsed: days of the year that have started (today counts). For a past year all of them, for a future year none.
-// series: the running total at the end of each day, from day 1 to `elapsed`.
-export function yearProgress(dates, year, goal, today = core.todayISO()) {
+// start: optional start date of the goal (V43). Days before it don't count, and the pace line runs from it.
+// series: the running total at the end of each day, from day `startDay` to `elapsed` (series[0] is startDay).
+export function yearProgress(dates, year, goal, today = core.todayISO(), start = null) {
   const total = daysInYear(year);
   const cy = Number(today.slice(0, 4));
   const elapsed = year < cy ? total : year > cy ? 0 : dayOfYear(today);
+  const startDay = start && Number(start.slice(0, 4)) === year ? dayOfYear(start) : 1;
+  const span = total - startDay + 1; // days the goal covers
+  const counted = Math.max(0, elapsed - startDay + 1); // days of the goal that have started
   const marks = new Array(total + 1).fill(0);
   for (const d of dates) if (Number(d.slice(0, 4)) === year) marks[dayOfYear(d)] = 1;
   const series = [];
   let run = 0;
-  for (let i = 1; i <= elapsed; i++) {
+  for (let i = startDay; i <= elapsed; i++) {
     run += marks[i];
     series.push(run);
   }
   // Anything logged ahead of today (a future-dated entry) doesn't count yet.
   const done = run;
-  const expected = goal ? (goal * elapsed) / total : null;
+  const expected = goal ? (goal * counted) / span : null;
   const left = total - elapsed;
   const toGo = goal ? Math.max(0, goal - done) : null;
   return {
@@ -82,6 +100,10 @@ export function yearProgress(dates, year, goal, today = core.todayISO()) {
     goal,
     total,
     elapsed,
+    startDay,
+    span,
+    counted,
+    started: elapsed >= startDay,
     done,
     series,
     expected,
@@ -91,8 +113,8 @@ export function yearProgress(dates, year, goal, today = core.todayISO()) {
     reached: goal ? done >= goal : false,
     perWeekNeeded: goal && left > 0 ? (toGo / left) * 7 : null,
     impossible: goal ? toGo > left : false,
-    projected: elapsed >= 7 ? Math.round((done / elapsed) * total) : null,
-    perWeek: elapsed ? (done / elapsed) * 7 : null,
+    projected: counted >= 7 ? Math.round((done / counted) * span) : null,
+    perWeek: counted ? (done / counted) * 7 : null,
   };
 }
 
@@ -172,16 +194,36 @@ export const KPIS = [
   ['topWeekday', 'Favorite Day'],
   ['topExercise', 'Most Logged'],
   ['retro', 'Retroactive Days'],
+  // Strava (V43). They show by default once runs or rides come in from Strava.
+  ['runs', 'Runs'],
+  ['runMiles', 'Miles Run'],
+  ['runPace', 'Average Pace'],
+  ['longestRun', 'Longest Run'],
+  ['rides', 'Rides'],
+  ['rideMiles', 'Miles Ridden'],
+  ['stravaHours', 'Hours Moving'],
 ];
+export const STRAVA_RUN_KPIS = ['runs', 'runMiles'];
+export const STRAVA_RIDE_KPIS = ['rides', 'rideMiles'];
 export const DEFAULT_KPIS = ['days', 'pace', 'thisWeek', 'streak', 'perWeek', 'needed', 'projected', 'sessions', 'newBests', 'volume'];
 const KNOWN = new Set(KPIS.map(([id]) => id));
 
 // The KPIs shown, in order. Anything not listed is hidden (and can be added back).
-export function shownKpis(data) {
-  const list = Array.isArray(data.statsKpis) ? data.statsKpis.filter((id) => KNOWN.has(id)) : DEFAULT_KPIS;
+// strava: { runs, rides } counts. Until the list is customized, Runs / Miles Run (and Rides / Miles Ridden) join the
+// defaults once there are any. Once customized, they appear once in the list when Strava data first arrives
+// (data.statsStravaAdded records that, so hiding them afterwards sticks).
+export function shownKpis(data, strava = {}) {
+  const extra = [...(strava.runs ? STRAVA_RUN_KPIS : []), ...(strava.rides ? STRAVA_RIDE_KPIS : [])];
+  const list = Array.isArray(data.statsKpis) ? data.statsKpis.filter((id) => KNOWN.has(id)) : [...DEFAULT_KPIS, ...extra];
   return [...new Set(list)];
 }
-export const hiddenKpis = (data) => KPIS.map(([id]) => id).filter((id) => !shownKpis(data).includes(id));
+// The Strava KPIs to add to a customized list now (not added before). Empty when nothing to do.
+export function stravaKpisToAdd(data, strava = {}) {
+  if (!Array.isArray(data.statsKpis)) return [];
+  const done = new Set(data.statsStravaAdded ?? []);
+  return [...(strava.runs ? STRAVA_RUN_KPIS : []), ...(strava.rides ? STRAVA_RIDE_KPIS : [])].filter((id) => !done.has(id));
+}
+export const hiddenKpis = (data, strava = {}) => KPIS.map(([id]) => id).filter((id) => !shownKpis(data, strava).includes(id));
 export const kpiLabel = (id) => KPIS.find(([k]) => k === id)?.[1] ?? id;
 
 // Total weight × reps across sessions in a range, in pounds (kg exercises converted). Assisted exercises don't count.

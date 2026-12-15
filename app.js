@@ -1409,7 +1409,7 @@ function openQuickLog(kind = 'choose') {
       <button type="button" class="log-choice" data-quick-kind="weight"><span class="log-icon" aria-hidden="true">⚖️</span><span><strong>Weight</strong><span class="sub">${lastW ? `Last: ${fmtW(lastW.value, w.unit)} · ${fmtDateShort(lastW.date)}` : 'Log today’s weight'}</span></span></button>
       <button type="button" class="log-choice" data-quick-kind="attempt"><span class="log-icon" aria-hidden="true">🏆</span><span><strong>Best</strong><span class="sub">${acts > 1 ? `An attempt at one of your ${acts} Bests` : acts ? `An attempt at ${esc(state.data.activities.find((x) => !x.archived).name)}` : 'Add your first Best'}</span></span></button>
       <button type="button" class="log-choice" data-quick-kind="new-exercise"><span class="log-icon" aria-hidden="true">🏋️</span><span><strong>Exercise</strong><span class="sub">${exs ? 'Add a new exercise and log it' : 'Add your first exercise'}</span></span></button>
-      <button type="button" class="log-choice" data-quick-kind="retro"><span class="log-icon" aria-hidden="true">📅</span><span><strong>Retroactive Exercise</strong><span class="sub">Mark a day you exercised, like pickleball</span></span></button>`;
+      <button type="button" class="log-choice" data-quick-kind="retro"><span class="log-icon" aria-hidden="true">📅</span><span><strong>Retroactive Exercise</strong><span class="sub">Mark a day you exercised</span></span></button>`;
     if (!quickEl.open) quickEl.showModal();
     return;
   }
@@ -1588,6 +1588,15 @@ const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', '
 // Strava runs and rides count as exercise days too.
 const stravaDates = () => S.all.map((r) => String(r.date ?? '').slice(0, 10)).filter(core.isISODate);
 const allExerciseDates = () => stats.exerciseDates(state.data, stravaDates());
+const stravaCounts = () => ({ runs: S.runs.length, rides: S.rides.length });
+const shownKpis = (d = state.data) => stats.shownKpis(d, stravaCounts());
+// Saves the shown KPIs. Strava KPIs present now are remembered as added, so hiding them later sticks.
+function setKpis(d, ids) {
+  d.statsKpis = ids;
+  const sc = stravaCounts();
+  const now = [...(sc.runs ? stats.STRAVA_RUN_KPIS : []), ...(sc.rides ? stats.STRAVA_RIDE_KPIS : [])];
+  d.statsStravaAdded = [...new Set([...(d.statsStravaAdded ?? []), ...now])];
+}
 
 function statsYears(dates) {
   const cy = core.currentYear();
@@ -1605,9 +1614,10 @@ function statsContext(year) {
   const cy = core.currentYear();
   const dates = allExerciseDates();
   const goal = stats.dayGoal(state.data, year);
+  const start = goal ? stats.dayGoalStart(state.data, year) : null;
   const from = `${year}-01-01`;
   const asOf = year < cy ? `${year}-12-31` : today;
-  return { year, cy, today, dates, goal, from, asOf, future: year > cy, prog: stats.yearProgress(dates, year, goal, today) };
+  return { year, cy, today, dates, goal, start, from, asOf, future: year > cy, prog: stats.yearProgress(dates, year, goal, today, start) };
 }
 
 // Each KPI: { value, sub, tone } where tone is '', 'up' or 'down'.
@@ -1617,10 +1627,10 @@ function kpiValue(id, c) {
   const none = (sub) => ({ value: '—', sub, tone: '' });
   switch (id) {
     case 'days':
-      return { value: String(prog.done), sub: goal ? `of ${goal} in ${year}` : `in ${year}`, tone: '' };
+      return { value: String(prog.done), sub: goal ? `of ${goal}${c.start ? ` since ${fmtDateShort(c.start)}` : ` in ${year}`}` : `in ${year}`, tone: '' };
     case 'pace':
       if (!goal) return none('Set a days goal');
-      if (future) return none(`Starts Jan 1, ${year}`);
+      if (future || !prog.started) return none(`Starts ${fmtDateShort(c.start ?? `${year}-01-01`)}`);
       if (prog.reached) return { value: '🎉', sub: 'Goal reached', tone: 'up' };
       if (prog.diff === 0) return { value: '0', sub: 'Right on pace', tone: 'up' };
       return prog.diff > 0 ? { value: `+${prog.diff}`, sub: `day${prog.diff === 1 ? '' : 's'} ahead`, tone: 'up' } : { value: `−${-prog.diff}`, sub: `day${prog.diff === -1 ? '' : 's'} behind`, tone: 'down' };
@@ -1712,6 +1722,26 @@ function kpiValue(id, c) {
       }
       return top ? { value: esc(top.name), sub: `${top.n} sessions in ${year}`, tone: '', small: true } : none(`Nothing in ${year} yet`);
     }
+    case 'runs':
+    case 'runMiles':
+    case 'runPace':
+    case 'longestRun':
+    case 'rides':
+    case 'rideMiles':
+    case 'stravaHours': {
+      const inY = (r) => inYear(String(r.date ?? '').slice(0, 10));
+      const list = id === 'stravaHours' ? S.all : id.startsWith('ride') ? S.rides : S.runs;
+      if (!list.length) return none('Connect Strava (☰ → Strava)');
+      const t = running.totals(list, inY);
+      if (id === 'runs') return { value: String(t.count), sub: `runs in ${year}`, tone: '' };
+      if (id === 'rides') return { value: String(t.count), sub: `rides in ${year}`, tone: '' };
+      if (id === 'runMiles') return { value: fmtMi(t.miles), sub: `miles run in ${year}`, tone: '' };
+      if (id === 'rideMiles') return { value: fmtMi(t.miles), sub: `miles ridden in ${year}`, tone: '' };
+      if (id === 'stravaHours') return { value: fmtMi(t.moving / 3600), sub: `hours on Strava in ${year}`, tone: '' };
+      if (id === 'runPace') return t.pace ? { value: running.fmtClock(t.pace), sub: `per mile in ${year}`, tone: '' } : none(`No runs in ${year}`);
+      const long = S.runs.filter(inY).reduce((m, r) => (!m || r.distance > m.distance ? r : m), null);
+      return long ? { value: fmtMi(running.miles(long)), sub: `miles · ${fmtDateShort(String(long.date).slice(0, 10))}`, tone: '' } : none(`No runs in ${year}`);
+    }
     case 'retro': {
       const n = [...stats.manualDays(state.data)].filter(inYear).length;
       return { value: String(n), sub: `days marked in ${year}`, tone: '' };
@@ -1721,9 +1751,33 @@ function kpiValue(id, c) {
   }
 }
 
+// A small ⓘ in the corner of a number explains it (V43).
+const KPI_INFO = {
+  volume: {
+    title: 'Volume Lifted',
+    message:
+      'Every set you logged this year, weight × reps, added together. 135 lb × 8 reps is 1,080 lb, and three of those sets is 3,240 lb. It shows how much total work you did, so it grows with heavier weights, more reps and more sets. Kilograms are converted to pounds. Bodyweight sets with no weight added and assisted exercises are not counted.',
+  },
+};
+
+function infoPop({ title, message }) {
+  const pop = $('#confirm');
+  pop.innerHTML = `<div class="confirm-box">
+    <h2>${esc(title)}</h2>
+    <p class="sub">${esc(message)}</p>
+    <div class="confirm-actions"><span class="grow"></span><button type="button" class="btn primary" data-confirm-no>Got It</button></div>
+  </div>`;
+  pop.onclick = (e) => {
+    if (e.target === pop || e.target.closest('[data-confirm-no]')) pop.close();
+  };
+  if (!pop.open) pop.showModal();
+  pop.querySelector('[data-confirm-no]').focus();
+}
+
 function kpiTile(id, c, edit) {
   const v = kpiValue(id, c);
   return `<div class="kpi${v.tone ? ` ${v.tone}` : ''}${edit ? ' editing' : ''}" data-id="${id}"${edit ? ' data-reorder="k"' : ''}>
+    ${!edit && KPI_INFO[id] ? `<button type="button" class="kpi-info" data-action="kpi-info" data-id="${id}" aria-label="About ${esc(stats.kpiLabel(id))}">i</button>` : ''}
     <span class="label">${esc(stats.kpiLabel(id))}</span>
     <span class="value${v.small ? ' small' : ''}">${v.value}</span>
     <span class="sub">${esc(v.sub)}</span>
@@ -1760,20 +1814,21 @@ function dayGoalChart(p) {
   }
   // Where you should be: a straight dashed line from zero to the goal on December 31.
   if (p.goal) {
-    out.push(`<line class="gc-pace" x1="${sx(0)}" y1="${sy(0)}" x2="${sx(p.total)}" y2="${sy(p.goal)}"/>`);
+    out.push(`<line class="gc-pace" x1="${sx(p.startDay - 1)}" y1="${sy(0)}" x2="${sx(p.total)}" y2="${sy(p.goal)}"/>`);
     out.push(`<text class="gc-goal" x="${W_ - R}" y="${(sy(p.goal) - 6).toFixed(1)}">Goal ${p.goal}</text>`);
   }
   // Your days: a solid line of the running total, through the end of today.
   if (p.series.length) {
-    const pts = [`${sx(0).toFixed(1)},${sy(0).toFixed(1)}`];
+    const o = p.startDay - 1; // series[0] is the goal's first day
+    const pts = [`${sx(o).toFixed(1)},${sy(0).toFixed(1)}`];
     p.series.forEach((v, i) => {
       // Only corners are needed: a point where the count changes, and the last day.
-      if (i === p.series.length - 1 || p.series[i + 1] !== v || (i > 0 && p.series[i - 1] !== v)) pts.push(`${sx(i + 1).toFixed(1)},${sy(v).toFixed(1)}`);
+      if (i === p.series.length - 1 || p.series[i + 1] !== v || (i > 0 && p.series[i - 1] !== v)) pts.push(`${sx(o + i + 1).toFixed(1)},${sy(v).toFixed(1)}`);
     });
-    const area = `${pts.join(' ')} ${sx(p.series.length).toFixed(1)},${sy(0).toFixed(1)}`;
+    const area = `${pts.join(' ')} ${sx(o + p.series.length).toFixed(1)},${sy(0).toFixed(1)}`;
     out.push(`<polygon class="gc-area" points="${area}"/>`);
     out.push(`<polyline class="gc-line${p.goal && p.diff < 0 ? ' behind' : ''}" points="${pts.join(' ')}"/>`);
-    const cx = sx(p.series.length);
+    const cx = sx(o + p.series.length);
     const cy = sy(p.done);
     out.push(`<circle class="gc-dot${p.goal && p.diff < 0 ? ' behind' : ''}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5"/>`);
     if (p.goal && p.expected != null && p.elapsed < p.total) out.push(`<circle class="gc-should" cx="${cx.toFixed(1)}" cy="${sy(p.expected).toFixed(1)}" r="3"/>`);
@@ -1786,7 +1841,7 @@ function goalPanel(c) {
   const p = c.prog;
   const { year, goal, future } = c;
   let status = '';
-  if (goal && !future) {
+  if (goal && !future && p.started) {
     if (p.reached) status = `<span class="pill up">🎉 Goal reached</span>`;
     else if (p.diff > 0) status = `<span class="pill up">↗ ${p.diff} day${p.diff === 1 ? '' : 's'} ahead</span>`;
     else if (p.diff < 0) status = `<span class="pill down">↘ ${-p.diff} day${p.diff === -1 ? '' : 's'} behind</span>`;
@@ -1794,13 +1849,15 @@ function goalPanel(c) {
   }
   const detail = !goal
     ? `Set a goal for how many days you will exercise in ${year}, and the chart shows where you should be each day.`
-    : future
-      ? `Starts January 1. That is ${fmt1((goal / p.total) * 7)} days a week, or about ${Math.round((goal / p.total) * 30.44)} a month.`
+    : future || !p.started
+      ? `Starts ${c.start ? fmtDate(c.start) : 'January 1'}. That is ${fmt1((goal / p.span) * 7)} days a week, or about ${Math.round((goal / p.span) * 30.44)} a month.`
       : p.reached
         ? `You hit ${goal} days${p.elapsed < p.total ? ` with ${p.total - p.elapsed} days of ${year} to spare` : ''}.`
         : p.perWeekNeeded != null
           ? `${p.toGo} to go: ${fmt1(Math.min(7, p.perWeekNeeded))} days a week from here${p.impossible ? ', more days than are left' : ''}. You should be at ${Math.round(p.expected)} today.`
           : `Finished ${year} with ${p.done} of ${goal}.`;
+  // A goal that started partway through the year says so, quietly (V43).
+  const since = goal && c.start && p.started ? ` <span class="gp-since">Counting from ${fmtDateShort(c.start)}.</span>` : '';
   return `<section class="panel goal-panel">
     <div class="panel-head">
       <h2>🎯 ${year} Exercise Days</h2>
@@ -1808,19 +1865,27 @@ function goalPanel(c) {
     </div>
     <div class="gp-big"><strong>${p.done}</strong><span>${goal ? `of ${goal} days` : `day${p.done === 1 ? '' : 's'}`}</span>${status}</div>
     ${dayGoalChart(p)}
-    <p class="sub gp-detail">${detail}</p>
+    <p class="sub gp-detail">${detail}${since}</p>
   </section>`;
 }
 
 function monthBars(c) {
   const counts = stats.monthCounts(c.dates, c.year);
-  const per = c.goal ? c.goal / c.prog.total : null;
-  const max = Math.max(1, ...counts, per ? Math.ceil(per * 31) : 0);
+  // Goal pace per day, from the goal's start date. Each month's line is the pace times that month's goal days.
+  const per = c.goal ? c.goal / c.prog.span : null;
+  const goalDays = (m, dim) => {
+    const first = stats.dayOfYear(`${c.year}-${String(m + 1).padStart(2, '0')}-01`);
+    return Math.max(0, Math.min(dim, first + dim - c.prog.startDay));
+  };
+  // Headroom above the tallest bar or line. Without it a 31-day month's line sat exactly on the top edge and was cut
+  // off, which is why only the 30-day months (and February) showed one in V42.
+  const max = Math.max(1, ...counts, per ? per * 31 : 0) * 1.15;
   const cm = c.year === c.cy ? Number(c.today.slice(5, 7)) - 1 : c.year < c.cy ? 11 : -1;
   const bars = counts
     .map((n, m) => {
       const dim = new Date(c.year, m + 1, 0).getDate();
-      const target = per ? per * dim : null;
+      const gd = per ? goalDays(m, dim) : 0;
+      const target = gd ? per * gd : null;
       const hit = target != null && m <= cm && n >= Math.round(target);
       return `<div class="mb${m > cm ? ' later' : ''}${hit ? ' hit' : ''}" title="${MONTH_NAMES[m]}: ${n} days">
         <span class="mb-n">${m <= cm ? n : ''}</span>
@@ -1844,14 +1909,19 @@ function weekCompare(c) {
   return `<div class="stats-weeks">${weekBlock('This Week So Far', now, last)}${weekBlock('Last Week', last, before)}</div>`;
 }
 
+const PENCIL_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M13.5 6.5l4 4" stroke="currentColor" stroke-width="1.9"/></svg>';
+
 function statsView() {
   const dates = allExerciseDates();
   const years = statsYears(dates);
   if (!years.includes(state.statsYear)) state.statsYear = core.currentYear();
   const c = statsContext(state.statsYear);
   const edit = state.statsEdit;
-  const shown = stats.shownKpis(state.data);
-  const hidden = stats.hiddenKpis(state.data);
+  const shown = shownKpis();
+  const hidden = stats.hiddenKpis(state.data, stravaCounts());
+  // Strava runs or rides just arrived and the list was customized: add their numbers once (V43).
+  const toAdd = stats.stravaKpisToAdd(state.data, stravaCounts());
+  if (toAdd.length) setTimeout(() => commit((d) => setKpis(d, [...shownKpis(d), ...stats.stravaKpisToAdd(d, stravaCounts())])), 0);
   const yearChips = `<div class="chips" role="group" aria-label="Year">${years
     .map((y) => `<button type="button" class="chip${y === c.year ? ' active' : ''}" data-action="stats-year" data-year="${y}">${y}</button>`)
     .join('')}</div>`;
@@ -1866,9 +1936,9 @@ function statsView() {
     <header class="stats-head"><h1>Stats</h1>${yearChips}</header>
     ${goalPanel(c)}
     <section class="panel">
-      <div class="panel-head"><h2>Key Numbers</h2><button class="btn small${edit ? ' primary' : ''}" type="button" data-action="kpi-edit">${edit ? 'Done' : '✏️ Edit'}</button></div>
+      <div class="panel-head"><h2>At a Glance</h2>${edit ? '<button class="btn small primary" type="button" data-action="kpi-edit">Done</button>' : `<button class="icon-edit" type="button" data-action="kpi-edit" aria-label="Edit">${PENCIL_SVG}</button>`}</div>
       ${editBar}
-      ${shown.length ? `<div class="kpi-grid">${shown.map((id) => kpiTile(id, c, edit)).join('')}</div>` : '<p class="sub">No numbers showing. Tap Edit to add some.</p>'}
+      ${shown.length ? `<div class="kpi-grid">${shown.map((id) => kpiTile(id, c, edit)).join('')}</div>` : '<p class="sub">Nothing showing. Tap the pencil to add some.</p>'}
       ${addList}
     </section>
     ${monthBars(c)}
@@ -1878,30 +1948,56 @@ function statsView() {
 
 function openDayGoalDialog(year) {
   const goal = stats.dayGoal(state.data, year);
+  const start = stats.dayGoalStart(state.data, year);
   const total = stats.daysInYear(year);
   const lastYear = stats.yearProgress(allExerciseDates(), year - 1, null).done;
   openDialog(
     `${year} Exercise Days Goal`,
-    [{ name: 'goal', type: 'number', label: `How many days will you exercise in ${year}?`, required: true, value: goal ?? '', placeholder: String(Math.min(total, Math.max(150, lastYear + 20))), hint: `Out of ${total}. For example, 4 days a week is about ${Math.round((4 / 7) * total)}, 5 days is about ${Math.round((5 / 7) * total)}.${lastYear ? ` In ${year - 1} you exercised ${lastYear} days.` : ''}` }],
+    [
+      { name: 'goal', type: 'number', label: `How many days will you exercise in ${year}?`, required: true, value: goal ?? '', placeholder: String(Math.min(total, Math.max(150, lastYear + 20))), hint: `Out of ${total}. For example, 4 days a week is about ${Math.round((4 / 7) * total)}, 5 days is about ${Math.round((5 / 7) * total)}.${lastYear ? ` In ${year - 1} you exercised ${lastYear} days.` : ''}` },
+      // Start date (V43), tucked behind a quiet link: for a goal that starts partway through the year.
+      { name: 'start', type: 'date', label: 'Start Date', value: start ?? '', minYear: year, maxYear: year, defaultYear: year, collapsed: start ? `Starts ${fmtDate(start)} · Change` : 'Starts January 1 · Change', hint: 'Days before this don’t count, and the pace line starts here. Clear it to start January 1.' },
+    ],
     {
       submitLabel: goal ? 'Save Goal' : 'Set Goal',
       secondary: goal ? { label: 'Remove Goal', onClick: () => removeDayGoal(year) } : null,
       onSubmit: (raw) => {
         const n = Math.round(Number(raw.goal));
         if (!Number.isFinite(n) || n < 1) return 'Enter a number of days.';
-        if (n > total) return `${year} only has ${total} days.`;
-        commit((d) => stats.setDayGoal(d, year, n));
-        toast(`${year} goal: ${n} exercise days`);
+        const from = core.isISODate(raw.start) ? raw.start : null;
+        if (from && from.slice(0, 4) !== String(year)) return `Pick a start date in ${year}.`;
+        const span = from ? total - stats.dayOfYear(from) + 1 : total;
+        if (n > span) return `There are only ${span} days from ${fmtDateShort(from)} to the end of ${year}.`;
+        commit((d) => {
+          stats.setDayGoal(d, year, n);
+          stats.setDayGoalStart(d, year, from);
+        });
+        toast(`${year} goal: ${n} exercise days${from ? ` from ${fmtDateShort(from)}` : ''}`);
         return null;
       },
     },
   );
 }
 
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('[data-reveal-date]');
+  if (!link) return;
+  link.hidden = true;
+  link.parentElement.querySelector('[data-reveal-box]').hidden = false;
+});
+
 function removeDayGoal(year) {
   const was = stats.dayGoal(state.data, year);
+  const wasStart = stats.dayGoalStart(state.data, year);
   commit((d) => stats.setDayGoal(d, year, null));
-  toast(`${year} goal removed`, { action: 'Undo', onAction: () => commit((d) => stats.setDayGoal(d, year, was)) });
+  toast(`${year} goal removed`, {
+    action: 'Undo',
+    onAction: () =>
+      commit((d) => {
+        stats.setDayGoal(d, year, was);
+        stats.setDayGoalStart(d, year, wasStart);
+      }),
+  });
 }
 
 // ---------- running (Strava) ----------
@@ -3145,6 +3241,10 @@ function applyUnitHints(form) {
 
 function fieldInner(f) {
   if (f.type === 'date' && f.today) return todayDateHTML(f.name);
+  // A tucked-away date (V43): a quiet one-line link that reveals the picker when tapped.
+  if (f.type === 'date' && f.collapsed) {
+    return `<div class="datefield subtle-date"><button type="button" class="link subtle-link" data-reveal-date>${esc(f.collapsed)}</button><div data-reveal-box hidden><span class="dlabel">${esc(f.label)}</span>${datePickHTML(f.name, f.value ?? '', { optional: !f.required, minYear: f.minYear, maxYear: f.maxYear, defaultYear: f.defaultYear })}${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</div></div>`;
+  }
   if (f.type === 'date') {
     return `<div class="datefield"><span class="dlabel">${esc(f.label)}</span>${datePickHTML(f.name, f.value ?? '', { optional: !f.required, minYear: f.minYear, maxYear: f.maxYear, defaultYear: f.defaultYear })}${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</div>`;
   }
@@ -4576,18 +4676,18 @@ function onViewClick(e) {
       render();
       break;
     case 'kpi-hide':
-      commit((d) => {
-        d.statsKpis = stats.shownKpis(d).filter((k) => k !== id);
-      });
+      commit((d) => setKpis(d, shownKpis(d).filter((k) => k !== id)));
       break;
     case 'kpi-show':
-      commit((d) => {
-        d.statsKpis = [...stats.shownKpis(d), id];
-      });
+      commit((d) => setKpis(d, [...shownKpis(d), id]));
+      break;
+    case 'kpi-info':
+      if (KPI_INFO[id]) infoPop(KPI_INFO[id]);
       break;
     case 'kpi-reset':
       commit((d) => {
         delete d.statsKpis;
+        delete d.statsStravaAdded;
       });
       break;
     case 'b-kpi':
@@ -5043,9 +5143,7 @@ function beginDrag(card, e) {
       ids.splice(to, 0, movedId);
       const key = handle.dataset.reorder === 'e' ? 'exercises' : 'activities';
       if (handle.dataset.reorder === 'k') {
-        commit((d) => {
-          d.statsKpis = ids;
-        });
+        commit((d) => setKpis(d, ids));
         return;
       }
       if (handle.dataset.reorder === 'i') {
