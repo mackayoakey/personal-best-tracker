@@ -1,6 +1,19 @@
 // Newest first. Add a new entry at the top each time the app changes.
 export const VERSIONS = [
   {
+    number: 'V42',
+    date: '2026-12-14',
+    title: 'Stats page with a 2027 days goal, Retroactive Exercise, green done exercises, weighted bodyweight sets',
+    changes: [
+      '📊 now opens a full Stats page. Set a goal for how many days you exercise in 2027: the chart shows a dashed line for where you should be each day and a solid line for the days you have done, with how far ahead or behind you are and what you need each week.',
+      'Key numbers on the Stats page (streaks, days per week, this week, sessions, Personal Bests, volume and more). Tap Edit to hide them, add others, and drag them into your own order. There is also a days-per-month chart and this week against last week.',
+      '＋ Log → Retroactive Exercise: pick a day and tap Yes to count it as an exercise day, for pickleball or lifts you don’t track. Strava runs and rides count as exercise days too.',
+      '＋ Log → Exercise now goes straight to a new exercise, then its first session. Log existing exercises with their own ＋.',
+      'An exercise you have done today turns green, with the ✓ on the left.',
+      'Bodyweight exercises: no weight means just your body, and any added weight (a weighted vest, ankle weights) counts as better. Added weight shows as +10 lb.',
+    ],
+  },
+  {
     number: 'V41',
     date: '2026-12-08',
     title: 'Plank Personal Best fix, heavier lifts score higher, history search, done-today check',

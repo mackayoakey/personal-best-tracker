@@ -5,6 +5,7 @@ import { VERSIONS } from './versions.js';
 import * as running from './running.js';
 import * as strava from './strava.js';
 import * as weight from './weight.js';
+import * as stats from './stats.js';
 import { isUnlocked, showLock, lockNow, unlockedUntil } from './lock.js';
 
 const CONFIG_KEY = 'pbt.config';
@@ -58,6 +59,8 @@ const state = {
   bStatus: 'all', // Bests filter: all, done, progress, idle
   bKpi: '', // Bests filter from the three cards at the top: '', goals, records, tried
   bCat: '', // Bests filter by category ('' = all, '__none__' = no category)
+  statsYear: new Date().getFullYear(), // the year the Stats page shows
+  statsEdit: false, // Stats page: editing which key numbers show
   runMetric: 'pace', // Running chart: pace, efficiency, hr, distance
   runRange: '12m', // 12m, year, all
   runBand: 'all', // distance filter
@@ -361,7 +364,7 @@ function tabsView(active) {
 const HEAT_WEEKS = 52;
 
 function heatmapView() {
-  const weeks = core.heatmapWeeks(core.loggedDates(state.data), HEAT_WEEKS);
+  const weeks = core.heatmapWeeks(stats.exerciseDates(state.data), HEAT_WEEKS);
   const total = weeks.flat().filter((d) => d.logged).length;
   const dow = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   // Each column is a week, oldest on the left. The label is the Monday of that week.
@@ -880,18 +883,18 @@ function detailView(a) {
 const fmtWeight = (w, unit) => (w > 0 ? `${fmtNum(w)} ${unit}` : 'bodyweight');
 
 // "3×8 @ 135 lb, 1×6 @ 135 lb": runs of identical sets are grouped.
-function setsText(sets, unit, assisted = false) {
+function setsText(sets, unit, assisted = false, bw = false) {
   const groups = [];
   for (const s of sets) {
     const last = groups[groups.length - 1];
     if (last && last.reps === s.reps && last.weight === s.weight) last.n += 1;
     else groups.push({ n: 1, reps: s.reps, weight: s.weight });
   }
-  return groups.map((g) => `${g.n}×${fmtNum(g.reps)}${g.weight > 0 ? ` @ ${fmtNum(g.weight)} ${esc(unit)}${assisted ? ' assist' : ''}` : ''}`).join(', ');
+  return groups.map((g) => `${g.n}×${fmtNum(g.reps)}${g.weight > 0 ? ` @ ${bw ? '+' : ''}${fmtNum(g.weight)} ${esc(unit)}${assisted ? ' assist' : ''}` : ''}`).join(', ');
 }
 
-function topSetText(st, unit, assisted = false) {
-  return st.topWeight > 0 ? `${fmtNum(st.topWeight)} ${esc(unit)}${assisted ? ' assist' : ''} × ${fmtNum(st.topReps)}` : `${fmtNum(st.topReps)} reps`;
+function topSetText(st, unit, assisted = false, bw = false) {
+  return st.topWeight > 0 ? `${bw ? '+' : ''}${fmtNum(st.topWeight)} ${esc(unit)}${assisted ? ' assist' : ''} × ${fmtNum(st.topReps)}` : `${fmtNum(st.topReps)} reps`;
 }
 
 const ICON_TILE = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="currentColor"><rect x="2" y="2" width="7" height="7" rx="1.8"/><rect x="11" y="2" width="7" height="7" rx="1.8"/><rect x="2" y="11" width="7" height="7" rx="1.8"/><rect x="11" y="11" width="7" height="7" rx="1.8"/></svg>';
@@ -903,9 +906,9 @@ function viewToggle(scope, current) {
   return `<div class="view-toggle" role="group" aria-label="Layout">${btn('tile', 'Tile view', ICON_TILE)}${btn('list', 'List view', ICON_LIST)}</div>`;
 }
 
-function topSetHTML(st, unit, assisted = false) {
+function topSetHTML(st, unit, assisted = false, bw = false) {
   return st.topWeight > 0
-    ? `${fmtNum(st.topWeight)}<small class="unit"> ${esc(unit)}${assisted ? ' assist' : ''}</small> × ${fmtNum(st.topReps)}`
+    ? `${bw ? '+' : ''}${fmtNum(st.topWeight)}<small class="unit"> ${esc(unit)}${assisted ? ' assist' : ''}</small> × ${fmtNum(st.topReps)}`
     : `${fmtNum(st.topReps)}<small class="unit"> reps</small>`;
 }
 
@@ -917,25 +920,37 @@ function trendPill(tr) {
   return `<span class="pill ${tr.level}">${arrow} ${label}${pct}</span>`;
 }
 
-// An exercise logged today gets a check mark and sinks to the end of the list (V41), so you know it is finished.
+// Bodyweight exercises (V42): no weight means just your body, and added weight shows as "+10 lb". The trend scores
+// your body plus the added weight, using your latest weigh-in (or a typical weight before your first one).
+const isBW = (e) => core.bodyweightExercise(e);
+function bodyweightIn(unit) {
+  const w = W();
+  const last = weight.latest(w);
+  if (!last) return null;
+  if (w.unit === unit) return last.value;
+  return unit === 'kg' ? last.value / 2.20462 : last.value * 2.20462;
+}
+const exTrend = (e) => core.exerciseTrend(e, { bodyweight: bodyweightIn(e.unit) });
+
+// An exercise logged today turns green with a check mark on the left (V42) and sinks to the end of the list (V41).
 const doneToday = (e) => e.sessions.some((s) => s.date === core.todayISO());
 const doneMark = '<span class="done-mark" role="img" aria-label="Done today">✓</span>';
 
 function exerciseTile(e) {
   const last = core.lastSession(e);
   const done = doneToday(e);
-  const tr = core.exerciseTrend(e);
+  const tr = exTrend(e);
   return `
     <article class="card plain${done ? ' done-today' : ''}" data-action="open-exercise" data-id="${e.id}"${done ? '' : reorderAttr('e')}>
       <div class="card-body">
         <div class="card-head">
-          <h2>${esc(e.name)}</h2>
           ${done ? doneMark : ''}
+          <h2>${esc(e.name)}</h2>
           ${e.category ? `<span class="chip static">${esc(e.category)}</span>` : ''}
         </div>
         ${
           last
-            ? `<div class="ex-main"><span class="value">${topSetHTML(core.sessionStats(last, e.assisted), e.unit, e.assisted)}</span><span class="sub">${fmtDate(last.date)} · ${e.sessions.length} session${e.sessions.length === 1 ? '' : 's'}</span></div>`
+            ? `<div class="ex-main"><span class="value">${topSetHTML(core.sessionStats(last, e.assisted), e.unit, e.assisted, isBW(e))}</span><span class="sub">${fmtDate(last.date)} · ${e.sessions.length} session${e.sessions.length === 1 ? '' : 's'}</span></div>`
             : '<p class="sub">No sessions yet.</p>'
         }
         <div class="ex-trend">${trendPill(tr)}</div>
@@ -949,16 +964,16 @@ function exerciseTile(e) {
 
 function exerciseRow(e) {
   const last = core.lastSession(e);
-  const tr = core.exerciseTrend(e);
+  const tr = exTrend(e);
   const done = doneToday(e);
   return `
     <article class="row-card ex-row${done ? ' done-today' : ''}" data-action="open-exercise" data-id="${e.id}"${done ? '' : reorderAttr('e')}>
       <div class="row-main">
-        <strong>${esc(e.name)}${done ? ` ${doneMark}` : ''}</strong>
+        <strong>${done ? `${doneMark} ` : ''}${esc(e.name)}</strong>
         <span class="sub">${[e.category, last ? fmtDateShort(last.date) : 'No sessions'].filter(Boolean).map(esc).join(' · ')}</span>
       </div>
       <div class="row-side">
-        <span class="row-top">${last ? topSetHTML(core.sessionStats(last, e.assisted), e.unit, e.assisted) : '—'}</span>
+        <span class="row-top">${last ? topSetHTML(core.sessionStats(last, e.assisted), e.unit, e.assisted, isBW(e)) : '—'}</span>
         ${trendPill(tr)}
       </div>
       <button class="btn primary small plus" type="button" data-action="log-session" data-id="${e.id}" aria-label="Log session for ${esc(e.name)}">＋</button>
@@ -1017,7 +1032,7 @@ function exerciseDetailView(e) {
   const history = core.sortSessions(e.sessions).reverse();
   const best = core.bestSession(e);
   const last = history[0];
-  const tr = core.exerciseTrend(e);
+  const tr = exTrend(e);
   const verdict =
     tr.level === 'none'
       ? 'Log one more session to see your trend.'
@@ -1047,12 +1062,12 @@ function exerciseDetailView(e) {
     <section class="stats big">
       <div>
         <span class="label">Last Session</span>
-        <span class="value">${last ? topSetHTML(core.sessionStats(last, e.assisted), e.unit, e.assisted) : '—'}</span>
+        <span class="value">${last ? topSetHTML(core.sessionStats(last, e.assisted), e.unit, e.assisted, isBW(e)) : '—'}</span>
         ${last ? `<span class="sub">${fmtDate(last.date)}</span>` : ''}
       </div>
       <div>
         <span class="label">Best Top Set</span>
-        <span class="value">${best ? topSetHTML(best.stats, e.unit, e.assisted) : '—'}</span>
+        <span class="value">${best ? topSetHTML(best.stats, e.unit, e.assisted, isBW(e)) : '—'}</span>
         ${best ? `<span class="sub">${fmtDate(best.session.date)}</span>` : ''}
       </div>
     </section>
@@ -1061,7 +1076,7 @@ function exerciseDetailView(e) {
 
     <section class="panel">
       <h2>Strength Trend</h2>
-      <p class="sub">${tr.lowerBetter ? 'Assistance and reps combine into one number where lower is better. Less assistance counts for more than extra reps, so a little less assistance with a few fewer reps is still progress.' : 'Weight and reps combine into one number. Weight counts for more than reps, so a heavier set with a few fewer reps scores higher.'}</p>
+      <p class="sub">${tr.bodyweight ? `Your body plus any added weight, combined with reps into one number. Sets with no weight count as just your body${bodyweightIn(e.unit) ? '' : ' (log a weigh-in for a truer score)'}, and any added weight beats none.` : tr.lowerBetter ? 'Assistance and reps combine into one number where lower is better. Less assistance counts for more than extra reps, so a little less assistance with a few fewer reps is still progress.' : 'Weight and reps combine into one number. Weight counts for more than reps, so a heavier set with a few fewer reps scores higher.'}</p>
       ${chartView({ unit: tr.weighted ? e.unit : 'reps', direction: tr.lowerBetter ? 'lower' : 'higher', target: null, startBest: null, attempts: [], trackOnly: true }, tr)}
     </section>
 
@@ -1091,6 +1106,7 @@ function sessionMatches(s, q) {
 
 function historyRows(e) {
   const best = core.bestSession(e);
+  const bw = isBW(e);
   const stat = (s) => core.sessionStats(s, e.assisted);
   let list = core.sortSessions(e.sessions).reverse().filter((s) => sessionMatches(s, state.hQ));
   if (state.hSort === 'oldest') list.reverse();
@@ -1101,7 +1117,7 @@ function historyRows(e) {
     .map((s) => {
       const isBest = best && s.id === best.session.id;
       // Every set is listed with its own weight and reps.
-      const sets = s.sets.map((x) => `<span class="set-chip">${x.weight > 0 ? `<b>${fmtNum(x.weight)}</b>×${fmtNum(x.reps)}` : `<b>${fmtNum(x.reps)}</b> reps`}</span>`).join('');
+      const sets = s.sets.map((x) => `<span class="set-chip">${x.weight > 0 ? `<b>${bw ? '+' : ''}${fmtNum(x.weight)}</b>×${fmtNum(x.reps)}` : `<b>${fmtNum(x.reps)}</b> reps`}</span>`).join('');
       return `
       <li class="attempt hist-row${isBest ? ' is-best' : ''}">
         <div class="hist-top">
@@ -1129,7 +1145,7 @@ function historyHTML(e) {
         <select data-hist-sort aria-label="Sort history">${HIST_SORTS.filter(([v]) => hasWeight || v !== 'heaviest').map(([v, l]) => `<option value="${v}"${state.hSort === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
       </label>
     </div>
-    <p class="sub hist-key" data-hist-key>${hasWeight ? `Each set is weight${e.assisted ? ' (assist)' : ''} × reps, in ${esc(e.unit)}.` : 'Reps per set.'} <span data-hist-count>${histCount(e, total)}</span></p>
+    <p class="sub hist-key" data-hist-key>${isBW(e) && hasWeight ? `Each set is added weight × reps, in ${esc(e.unit)}. Just reps means bodyweight.` : hasWeight ? `Each set is weight${e.assisted ? ' (assist)' : ''} × reps, in ${esc(e.unit)}.` : 'Reps per set, bodyweight.'} <span data-hist-count>${histCount(e, total)}</span></p>
     <ul class="attempts hist-list" data-hist-list>${historyRows(e)}</ul>`;
 }
 
@@ -1392,13 +1408,25 @@ function openQuickLog(kind = 'choose') {
     list.innerHTML = `
       <button type="button" class="log-choice" data-quick-kind="weight"><span class="log-icon" aria-hidden="true">⚖️</span><span><strong>Weight</strong><span class="sub">${lastW ? `Last: ${fmtW(lastW.value, w.unit)} · ${fmtDateShort(lastW.date)}` : 'Log today’s weight'}</span></span></button>
       <button type="button" class="log-choice" data-quick-kind="attempt"><span class="log-icon" aria-hidden="true">🏆</span><span><strong>Best</strong><span class="sub">${acts > 1 ? `An attempt at one of your ${acts} Bests` : acts ? `An attempt at ${esc(state.data.activities.find((x) => !x.archived).name)}` : 'Add your first Best'}</span></span></button>
-      <button type="button" class="log-choice" data-quick-kind="session"><span class="log-icon" aria-hidden="true">🏋️</span><span><strong>Exercise</strong><span class="sub">${exs > 1 ? `A session of one of your ${exs} exercises` : exs ? `A session of ${esc(state.data.exercises.find((x) => !x.archived).name)}` : 'Add your first exercise'}</span></span></button>`;
+      <button type="button" class="log-choice" data-quick-kind="new-exercise"><span class="log-icon" aria-hidden="true">🏋️</span><span><strong>Exercise</strong><span class="sub">${exs ? 'Add a new exercise and log it' : 'Add your first exercise'}</span></span></button>
+      <button type="button" class="log-choice" data-quick-kind="retro"><span class="log-icon" aria-hidden="true">📅</span><span><strong>Retroactive Exercise</strong><span class="sub">Mark a day you exercised, like pickleball</span></span></button>`;
     if (!quickEl.open) quickEl.showModal();
     return;
   }
   if (kind === 'weight') {
     if (quickEl.open) quickEl.close();
     openWeightDialog();
+    return;
+  }
+  // ＋ Log → Exercise is for a new exercise (V42): no list to pick from. Existing exercises log from their own ＋.
+  if (kind === 'new-exercise') {
+    if (quickEl.open) quickEl.close();
+    openExerciseDialog(null, { thenLog: true });
+    return;
+  }
+  if (kind === 'retro') {
+    if (quickEl.open) quickEl.close();
+    openRetroDialog();
     return;
   }
   const isSession = kind === 'session';
@@ -1426,7 +1454,7 @@ function openQuickLog(kind = 'choose') {
     ${items
       .map((x) => {
         const l = lastOf(x);
-        const last = l ? (isSession ? `${topSetText(core.sessionStats(l, x.assisted), x.unit, x.assisted)} · ${fmtDateShort(l.date)}` : `${fmtValue(l.result, x.unit)} · ${fmtDateShort(l.date)}`) : 'Nothing logged yet';
+        const last = l ? (isSession ? `${topSetText(core.sessionStats(l, x.assisted), x.unit, x.assisted, isBW(x))} · ${fmtDateShort(l.date)}` : `${fmtValue(l.result, x.unit)} · ${fmtDateShort(l.date)}`) : 'Nothing logged yet';
         return `<button type="button" class="quick-item" data-quick-id="${x.id}" data-name="${esc(x.name.toLowerCase())}"><strong>${esc(x.name)}</strong><span class="sub">${last}</span></button>`;
       })
       .join('')}
@@ -1484,7 +1512,7 @@ function weekBlock(title, w, prev) {
     : '';
   return `<section class="wk"><h3>${title}</h3>
     <div class="wk-stats">
-      <div><strong>${w.days}</strong><span>Days Logged${dtxt}</span></div>
+      <div><strong>${w.days}</strong><span>Exercise Days${dtxt}</span></div>
       <div><strong>${w.attempts}</strong><span>Attempts</span></div>
       <div><strong>${w.sessions}</strong><span>Sessions</span></div>
       <div><strong>${w.records.length}</strong><span>Records</span></div>
@@ -1493,15 +1521,17 @@ function weekBlock(title, w, prev) {
 
 function showWeekly() {
   const mon = core.mondayOf(core.todayISO());
-  const last = core.weekSummary(state.data, core.addDaysISO(mon, -7));
-  const before = core.weekSummary(state.data, core.addDaysISO(mon, -14));
-  const now = core.weekSummary(state.data, mon);
+  const dates = allExerciseDates();
+  const sum = (start) => ({ ...core.weekSummary(state.data, start), days: stats.countBetween(dates, start, core.addDaysISO(start, 6)) });
+  const last = sum(core.addDaysISO(mon, -7));
+  const before = sum(core.addDaysISO(mon, -14));
+  const now = sum(mon);
   weeklyEl.innerHTML = `<div class="wn">
       <button class="btn ghost wk-close" type="button" data-wk-close aria-label="Close">✕</button>
       <h2>Weekly Summary</h2>
       ${weekBlock('Last Week', last, before)}
       ${weekBlock('This Week So Far', now, last)}
-      <div class="dlg-actions"><span class="grow"></span><button class="btn primary" type="button" data-wk-close>Got It</button></div>
+      <div class="dlg-actions"><a class="btn" href="#/stats" data-wk-close>📊 All Stats</a><span class="grow"></span><button class="btn primary" type="button" data-wk-close>Got It</button></div>
     </div>`;
   if (!weeklyEl.open) weeklyEl.showModal();
   weeklyEl.scrollTop = 0;
@@ -1519,16 +1549,18 @@ function showDay(date) {
   const sesHTML = sess
     .map(({ e, x }) => {
       const st = core.sessionStats(x, e.assisted);
-      return `<li><a href="#/exercise/${e.id}" data-wk-close><strong>${esc(e.name)}</strong></a> ${setsText(x.sets, e.unit, e.assisted)}<div class="sub">${x.sets.length} set${x.sets.length === 1 ? '' : 's'}${st.volume ? ` · ${fmtNum(st.volume)} ${esc(e.unit)} total volume` : ''}</div>${x.notes ? `<div class="sub">${esc(x.notes)}</div>` : ''}${tagChipsHTML(x.tags)}</li>`;
+      return `<li><a href="#/exercise/${e.id}" data-wk-close><strong>${esc(e.name)}</strong></a> ${setsText(x.sets, e.unit, e.assisted, isBW(e))}<div class="sub">${x.sets.length} set${x.sets.length === 1 ? '' : 's'}${st.volume ? ` · ${fmtNum(st.volume)} ${esc(e.unit)} total volume` : ''}</div>${x.notes ? `<div class="sub">${esc(x.notes)}</div>` : ''}${tagChipsHTML(x.tags)}</li>`;
     })
     .join('');
-  const empty = !atts.length && !sess.length;
+  const marked = stats.manualDays(state.data).has(date);
+  const empty = !atts.length && !sess.length && !marked;
   weeklyEl.innerHTML = `<div class="wn">
     <button class="btn ghost wk-close" type="button" data-wk-close aria-label="Close">✕</button>
     <h2>${fmtDate(date)}</h2>
     ${empty ? '<p class="sub">Nothing logged this day.</p>' : ''}
     ${atts.length ? `<section class="wk"><h3>Bests</h3><ul class="day-list">${attHTML}</ul></section>` : ''}
     ${sess.length ? `<section class="wk"><h3>Exercises</h3><ul class="day-list">${sesHTML}</ul></section>` : ''}
+    ${marked ? '<p class="sub">📅 Marked as an exercise day (Retroactive Exercise).</p>' : ''}
     ${recs.length ? `<p class="sub">🔥 ${recs.map((r) => `${esc(r.name)} · ${esc(r.badges[0])}`).join(', ')}</p>` : ''}
   </div>`;
   if (!weeklyEl.open) weeklyEl.showModal();
@@ -1544,6 +1576,332 @@ function checkWeekly() {
     /* storage unavailable */
   }
   showWeekly();
+}
+
+// ---------- stats page (V42) ----------
+// 📊 opens this page (it used to open the weekly summary pop-up). It holds the exercise-days goal for a year with its
+// chart (a dashed straight line for where you should be, a solid line for the days you have done), the key numbers
+// (KPIs, which you can hide, add back and drag into your own order), days per month, and this week against last week.
+
+const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+// Strava runs and rides count as exercise days too.
+const stravaDates = () => S.all.map((r) => String(r.date ?? '').slice(0, 10)).filter(core.isISODate);
+const allExerciseDates = () => stats.exerciseDates(state.data, stravaDates());
+
+function statsYears(dates) {
+  const cy = core.currentYear();
+  const years = new Set([cy, cy + 1]);
+  for (const d of dates) years.add(Number(d.slice(0, 4)));
+  for (const y of Object.keys(state.data.dayGoals ?? {})) years.add(Number(y));
+  return [...years].filter((y) => y >= cy - 4 && y <= cy + 1).sort((a, b) => a - b);
+}
+
+const fmtCompact = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1000)}k` : Math.round(n).toLocaleString());
+const fmt1 = (n) => (n == null ? '—' : (Math.round(n * 10) / 10).toFixed(1));
+
+function statsContext(year) {
+  const today = core.todayISO();
+  const cy = core.currentYear();
+  const dates = allExerciseDates();
+  const goal = stats.dayGoal(state.data, year);
+  const from = `${year}-01-01`;
+  const asOf = year < cy ? `${year}-12-31` : today;
+  return { year, cy, today, dates, goal, from, asOf, future: year > cy, prog: stats.yearProgress(dates, year, goal, today) };
+}
+
+// Each KPI: { value, sub, tone } where tone is '', 'up' or 'down'.
+function kpiValue(id, c) {
+  const { year, cy, today, dates, goal, from, asOf, future, prog } = c;
+  const inYear = (d) => d >= from && d <= asOf;
+  const none = (sub) => ({ value: '—', sub, tone: '' });
+  switch (id) {
+    case 'days':
+      return { value: String(prog.done), sub: goal ? `of ${goal} in ${year}` : `in ${year}`, tone: '' };
+    case 'pace':
+      if (!goal) return none('Set a days goal');
+      if (future) return none(`Starts Jan 1, ${year}`);
+      if (prog.reached) return { value: '🎉', sub: 'Goal reached', tone: 'up' };
+      if (prog.diff === 0) return { value: '0', sub: 'Right on pace', tone: 'up' };
+      return prog.diff > 0 ? { value: `+${prog.diff}`, sub: `day${prog.diff === 1 ? '' : 's'} ahead`, tone: 'up' } : { value: `−${-prog.diff}`, sub: `day${prog.diff === -1 ? '' : 's'} behind`, tone: 'down' };
+    case 'needed':
+      if (!goal) return none('Set a days goal');
+      if (prog.reached) return { value: '0', sub: 'Goal reached 🎉', tone: 'up' };
+      if (prog.perWeekNeeded == null) return none('Year is over');
+      return { value: fmt1(Math.min(7, prog.perWeekNeeded)), sub: prog.impossible ? 'Out of reach this year' : 'days a week from here', tone: prog.impossible ? 'down' : '' };
+    case 'projected':
+      if (future) return none(`Starts Jan 1, ${year}`);
+      if (prog.projected == null) return none('Needs a week of data');
+      return { value: String(prog.projected), sub: year < cy ? `days in ${year}` : 'days at this pace', tone: goal ? (prog.projected >= goal ? 'up' : 'down') : '' };
+    case 'perWeek':
+      return prog.perWeek == null ? none(`Starts Jan 1, ${year}`) : { value: fmt1(prog.perWeek), sub: `days a week in ${year}`, tone: '' };
+    case 'thisWeek': {
+      const mon = core.mondayOf(today);
+      const n = stats.countBetween(dates, mon, today);
+      const last = stats.countBetween(dates, core.addDaysISO(mon, -7), core.addDaysISO(mon, -1));
+      return { value: String(n), sub: `days · last week ${last}`, tone: n > last ? 'up' : '' };
+    }
+    case 'last30':
+      return { value: String(stats.countBetween(dates, core.addDaysISO(today, -29), today)), sub: 'days', tone: '' };
+    case 'month': {
+      const n = stats.countBetween(dates, `${today.slice(0, 7)}-01`, today);
+      return { value: String(n), sub: `days in ${MONTH_NAMES[Number(today.slice(5, 7)) - 1]}`, tone: '' };
+    }
+    case 'streak': {
+      const s = stats.streaks(dates, today);
+      return { value: String(s.current), sub: `day${s.current === 1 ? '' : 's'} in a row`, tone: '' };
+    }
+    case 'bestStreak': {
+      const s = stats.streaks(dates, asOf, { from, to: asOf });
+      return { value: String(s.best), sub: `days in a row in ${year}`, tone: '' };
+    }
+    case 'since': {
+      const last = stats.lastDate(dates, today);
+      if (!last) return none('Nothing yet');
+      const n = core.daysBetween(last, today);
+      return { value: n === 0 ? 'Today' : n === 1 ? 'Yesterday' : `${n} days`, sub: n > 1 ? `ago · ${fmtDateShort(last)}` : fmtDateShort(last), tone: '' };
+    }
+    case 'sessions':
+      return { value: String(state.data.exercises.reduce((n, e) => n + e.sessions.filter((s) => inYear(s.date)).length, 0)), sub: `exercise sessions in ${year}`, tone: '' };
+    case 'attempts':
+      return { value: String(state.data.activities.reduce((n, a) => n + a.attempts.filter((t) => inYear(t.date)).length, 0)), sub: `attempts in ${year}`, tone: '' };
+    case 'newBests': {
+      const n = core.recordsLog(state.data).filter((r) => r.kind === 'best' && inYear(r.date) && r.badges.some((b) => /Personal Best/.test(b))).length;
+      return { value: String(n), sub: `lifetime bests in ${year}`, tone: n ? 'up' : '' };
+    }
+    case 'topSets': {
+      const n = core.recordsLog(state.data).filter((r) => r.kind === 'exercise' && inYear(r.date)).length;
+      return { value: String(n), sub: `best top sets in ${year}`, tone: n ? 'up' : '' };
+    }
+    case 'volume':
+      return { value: fmtCompact(stats.volumeLb(state.data, from, asOf)), sub: `lb lifted in ${year}`, tone: '' };
+    case 'goalsReached': {
+      if (year === cy) {
+        const s = core.yearSummary(state.data, today);
+        return { value: `${s.goalsReached}/${s.goals}`, sub: `Best goals in ${year}`, tone: '' };
+      }
+      const acts = state.data.activities.filter((a) => !a.archived);
+      if (future) return { value: `0/${acts.filter((a) => a.futureGoals?.some((g) => g.year === year)).length}`, sub: `Best goals in ${year}`, tone: '' };
+      const hist = acts.flatMap((a) => (a.goalHistory ?? []).filter((h) => h.year === year));
+      return { value: `${hist.filter((h) => h.reached).length}/${hist.length}`, sub: `Best goals in ${year}`, tone: '' };
+    }
+    case 'miles': {
+      const t = running.totals(S.all, (r) => inYear(String(r.date ?? '').slice(0, 10)));
+      return { value: t.count ? fmtMi(t.miles) : '0', sub: `miles · ${t.count} on Strava`, tone: '' };
+    }
+    case 'weightChange': {
+      const w = W();
+      const series = weight.trendSeries(w.entries).filter((p) => p.date <= asOf);
+      const end = series.at(-1);
+      const start = [...series].reverse().find((p) => p.date < from) ?? series.find((p) => p.date >= from);
+      if (!end || !start || end.date < from || start === end) return none('Needs two weigh-ins');
+      const d = end.trend - start.trend;
+      return { value: fmtDelta(d, w.unit).replace(` ${w.unit}`, ''), sub: `${w.unit} trend since Jan 1`, tone: '' };
+    }
+    case 'topWeekday': {
+      const counts = stats.weekdayCounts(dates, year);
+      const max = Math.max(...counts);
+      if (!max) return none(`Nothing in ${year} yet`);
+      return { value: WEEKDAY_NAMES[counts.indexOf(max)].slice(0, 3), sub: `${max} days in ${year}`, tone: '' };
+    }
+    case 'topExercise': {
+      let top = null;
+      for (const e of state.data.exercises) {
+        const n = e.sessions.filter((s) => inYear(s.date)).length;
+        if (n && (!top || n > top.n)) top = { name: e.name, n };
+      }
+      return top ? { value: esc(top.name), sub: `${top.n} sessions in ${year}`, tone: '', small: true } : none(`Nothing in ${year} yet`);
+    }
+    case 'retro': {
+      const n = [...stats.manualDays(state.data)].filter(inYear).length;
+      return { value: String(n), sub: `days marked in ${year}`, tone: '' };
+    }
+    default:
+      return none('');
+  }
+}
+
+function kpiTile(id, c, edit) {
+  const v = kpiValue(id, c);
+  return `<div class="kpi${v.tone ? ` ${v.tone}` : ''}${edit ? ' editing' : ''}" data-id="${id}"${edit ? ' data-reorder="k"' : ''}>
+    <span class="label">${esc(stats.kpiLabel(id))}</span>
+    <span class="value${v.small ? ' small' : ''}">${v.value}</span>
+    <span class="sub">${esc(v.sub)}</span>
+    ${edit ? `<span class="kpi-grip" data-drag-now aria-hidden="true">⠿</span><button type="button" class="kpi-x" data-action="kpi-hide" data-id="${id}" aria-label="Hide ${esc(stats.kpiLabel(id))}">✕</button>` : ''}
+  </div>`;
+}
+
+// The goal chart: x is the day of the year, y the running count of exercise days.
+function dayGoalChart(p) {
+  const W_ = 340;
+  const H = 210;
+  const L = 34;
+  const R = 12;
+  const T = 14;
+  const B = 26;
+  const yMax = Math.max(10, p.goal ?? 0, p.done, p.goal ? 0 : Math.ceil((p.projected ?? p.done) * 1.1));
+  const nice = yMax <= 20 ? 5 : yMax <= 60 ? 10 : yMax <= 150 ? 25 : yMax <= 300 ? 50 : 100;
+  const top = Math.ceil(yMax / nice) * nice;
+  const sx = (d) => L + (d / p.total) * (W_ - L - R);
+  const sy = (v) => T + (1 - v / top) * (H - T - B);
+  const out = [];
+  // Grid lines and labels.
+  for (let v = 0; v <= top; v += nice) {
+    out.push(`<line class="gc-grid" x1="${L}" x2="${W_ - R}" y1="${sy(v).toFixed(1)}" y2="${sy(v).toFixed(1)}"/>`);
+    out.push(`<text class="gc-y" x="${L - 6}" y="${(sy(v) + 3.5).toFixed(1)}">${v}</text>`);
+  }
+  // Month letters at the middle of each month.
+  const letters = 'JFMAMJJASOND';
+  for (let m = 0; m < 12; m++) {
+    const start = stats.dayOfYear(`${p.year}-${String(m + 1).padStart(2, '0')}-01`) - 1;
+    const mid = start + 15;
+    if (m) out.push(`<line class="gc-tick" x1="${sx(start).toFixed(1)}" x2="${sx(start).toFixed(1)}" y1="${H - B}" y2="${H - B + 4}"/>`);
+    out.push(`<text class="gc-x" x="${sx(mid).toFixed(1)}" y="${H - B + 16}">${letters[m]}</text>`);
+  }
+  // Where you should be: a straight dashed line from zero to the goal on December 31.
+  if (p.goal) {
+    out.push(`<line class="gc-pace" x1="${sx(0)}" y1="${sy(0)}" x2="${sx(p.total)}" y2="${sy(p.goal)}"/>`);
+    out.push(`<text class="gc-goal" x="${W_ - R}" y="${(sy(p.goal) - 6).toFixed(1)}">Goal ${p.goal}</text>`);
+  }
+  // Your days: a solid line of the running total, through the end of today.
+  if (p.series.length) {
+    const pts = [`${sx(0).toFixed(1)},${sy(0).toFixed(1)}`];
+    p.series.forEach((v, i) => {
+      // Only corners are needed: a point where the count changes, and the last day.
+      if (i === p.series.length - 1 || p.series[i + 1] !== v || (i > 0 && p.series[i - 1] !== v)) pts.push(`${sx(i + 1).toFixed(1)},${sy(v).toFixed(1)}`);
+    });
+    const area = `${pts.join(' ')} ${sx(p.series.length).toFixed(1)},${sy(0).toFixed(1)}`;
+    out.push(`<polygon class="gc-area" points="${area}"/>`);
+    out.push(`<polyline class="gc-line${p.goal && p.diff < 0 ? ' behind' : ''}" points="${pts.join(' ')}"/>`);
+    const cx = sx(p.series.length);
+    const cy = sy(p.done);
+    out.push(`<circle class="gc-dot${p.goal && p.diff < 0 ? ' behind' : ''}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5"/>`);
+    if (p.goal && p.expected != null && p.elapsed < p.total) out.push(`<circle class="gc-should" cx="${cx.toFixed(1)}" cy="${sy(p.expected).toFixed(1)}" r="3"/>`);
+  }
+  return `<svg class="goal-chart" viewBox="0 0 ${W_} ${H}" role="img" aria-label="Exercise days in ${p.year}${p.goal ? ` against a goal of ${p.goal}` : ''}">${out.join('')}</svg>
+    <div class="gc-legend"><span><i class="lg-solid"></i>Your days</span>${p.goal ? '<span><i class="lg-dash"></i>Where you should be</span>' : ''}</div>`;
+}
+
+function goalPanel(c) {
+  const p = c.prog;
+  const { year, goal, future } = c;
+  let status = '';
+  if (goal && !future) {
+    if (p.reached) status = `<span class="pill up">🎉 Goal reached</span>`;
+    else if (p.diff > 0) status = `<span class="pill up">↗ ${p.diff} day${p.diff === 1 ? '' : 's'} ahead</span>`;
+    else if (p.diff < 0) status = `<span class="pill down">↘ ${-p.diff} day${p.diff === -1 ? '' : 's'} behind</span>`;
+    else status = `<span class="pill flat">→ Right on pace</span>`;
+  }
+  const detail = !goal
+    ? `Set a goal for how many days you will exercise in ${year}, and the chart shows where you should be each day.`
+    : future
+      ? `Starts January 1. That is ${fmt1((goal / p.total) * 7)} days a week, or about ${Math.round((goal / p.total) * 30.44)} a month.`
+      : p.reached
+        ? `You hit ${goal} days${p.elapsed < p.total ? ` with ${p.total - p.elapsed} days of ${year} to spare` : ''}.`
+        : p.perWeekNeeded != null
+          ? `${p.toGo} to go: ${fmt1(Math.min(7, p.perWeekNeeded))} days a week from here${p.impossible ? ', more days than are left' : ''}. You should be at ${Math.round(p.expected)} today.`
+          : `Finished ${year} with ${p.done} of ${goal}.`;
+  return `<section class="panel goal-panel">
+    <div class="panel-head">
+      <h2>🎯 ${year} Exercise Days</h2>
+      <button class="btn small" type="button" data-action="day-goal" data-year="${year}">${goal ? 'Edit Goal' : 'Set Goal'}</button>
+    </div>
+    <div class="gp-big"><strong>${p.done}</strong><span>${goal ? `of ${goal} days` : `day${p.done === 1 ? '' : 's'}`}</span>${status}</div>
+    ${dayGoalChart(p)}
+    <p class="sub gp-detail">${detail}</p>
+  </section>`;
+}
+
+function monthBars(c) {
+  const counts = stats.monthCounts(c.dates, c.year);
+  const per = c.goal ? c.goal / c.prog.total : null;
+  const max = Math.max(1, ...counts, per ? Math.ceil(per * 31) : 0);
+  const cm = c.year === c.cy ? Number(c.today.slice(5, 7)) - 1 : c.year < c.cy ? 11 : -1;
+  const bars = counts
+    .map((n, m) => {
+      const dim = new Date(c.year, m + 1, 0).getDate();
+      const target = per ? per * dim : null;
+      const hit = target != null && m <= cm && n >= Math.round(target);
+      return `<div class="mb${m > cm ? ' later' : ''}${hit ? ' hit' : ''}" title="${MONTH_NAMES[m]}: ${n} days">
+        <span class="mb-n">${m <= cm ? n : ''}</span>
+        <span class="mb-track">${target != null ? `<i class="mb-target" style="bottom:${((target / max) * 100).toFixed(1)}%"></i>` : ''}<span class="mb-fill" style="height:${((n / max) * 100).toFixed(1)}%"></span></span>
+        <span class="mb-m">${MONTH_NAMES[m][0]}</span>
+      </div>`;
+    })
+    .join('');
+  return `<section class="panel"><h2>Days Each Month</h2>
+    <div class="month-bars">${bars}</div>
+    ${per ? `<p class="sub">The line in each bar is the goal pace for that month (about ${Math.round(per * 30.44)} days). Green means you hit it.</p>` : ''}
+  </section>`;
+}
+
+function weekCompare(c) {
+  const mon = core.mondayOf(c.today);
+  const withDays = (start) => ({ ...core.weekSummary(state.data, start), days: stats.countBetween(c.dates, start, core.addDaysISO(start, 6)) });
+  const now = withDays(mon);
+  const last = withDays(core.addDaysISO(mon, -7));
+  const before = withDays(core.addDaysISO(mon, -14));
+  return `<div class="stats-weeks">${weekBlock('This Week So Far', now, last)}${weekBlock('Last Week', last, before)}</div>`;
+}
+
+function statsView() {
+  const dates = allExerciseDates();
+  const years = statsYears(dates);
+  if (!years.includes(state.statsYear)) state.statsYear = core.currentYear();
+  const c = statsContext(state.statsYear);
+  const edit = state.statsEdit;
+  const shown = stats.shownKpis(state.data);
+  const hidden = stats.hiddenKpis(state.data);
+  const yearChips = `<div class="chips" role="group" aria-label="Year">${years
+    .map((y) => `<button type="button" class="chip${y === c.year ? ' active' : ''}" data-action="stats-year" data-year="${y}">${y}</button>`)
+    .join('')}</div>`;
+  const editBar = edit
+    ? `<p class="sub kpi-hint">Drag ⠿ to move a number, ✕ to hide it. Tap one below to add it.</p>`
+    : '';
+  const addList = edit
+    ? `<div class="kpi-add">${hidden.length ? hidden.map((id) => `<button type="button" class="chip" data-action="kpi-show" data-id="${id}">＋ ${esc(stats.kpiLabel(id))}</button>`).join('') : '<span class="sub">Every number is showing.</span>'}</div>
+       <p class="hint"><button class="link" type="button" data-action="kpi-reset">Reset to Default</button></p>`
+    : '';
+  return `${tabsView('')}
+    <header class="stats-head"><h1>Stats</h1>${yearChips}</header>
+    ${goalPanel(c)}
+    <section class="panel">
+      <div class="panel-head"><h2>Key Numbers</h2><button class="btn small${edit ? ' primary' : ''}" type="button" data-action="kpi-edit">${edit ? 'Done' : '✏️ Edit'}</button></div>
+      ${editBar}
+      ${shown.length ? `<div class="kpi-grid">${shown.map((id) => kpiTile(id, c, edit)).join('')}</div>` : '<p class="sub">No numbers showing. Tap Edit to add some.</p>'}
+      ${addList}
+    </section>
+    ${monthBars(c)}
+    <section class="panel"><h2>This Week vs. Last Week</h2>${weekCompare(c)}</section>
+    <p class="hint">Exercise days count Best attempts, exercise sessions, Strava runs and rides, and days marked with ＋ Log → Retroactive Exercise.</p>`;
+}
+
+function openDayGoalDialog(year) {
+  const goal = stats.dayGoal(state.data, year);
+  const total = stats.daysInYear(year);
+  const lastYear = stats.yearProgress(allExerciseDates(), year - 1, null).done;
+  openDialog(
+    `${year} Exercise Days Goal`,
+    [{ name: 'goal', type: 'number', label: `How many days will you exercise in ${year}?`, required: true, value: goal ?? '', placeholder: String(Math.min(total, Math.max(150, lastYear + 20))), hint: `Out of ${total}. For example, 4 days a week is about ${Math.round((4 / 7) * total)}, 5 days is about ${Math.round((5 / 7) * total)}.${lastYear ? ` In ${year - 1} you exercised ${lastYear} days.` : ''}` }],
+    {
+      submitLabel: goal ? 'Save Goal' : 'Set Goal',
+      secondary: goal ? { label: 'Remove Goal', onClick: () => removeDayGoal(year) } : null,
+      onSubmit: (raw) => {
+        const n = Math.round(Number(raw.goal));
+        if (!Number.isFinite(n) || n < 1) return 'Enter a number of days.';
+        if (n > total) return `${year} only has ${total} days.`;
+        commit((d) => stats.setDayGoal(d, year, n));
+        toast(`${year} goal: ${n} exercise days`);
+        return null;
+      },
+    },
+  );
+}
+
+function removeDayGoal(year) {
+  const was = stats.dayGoal(state.data, year);
+  commit((d) => stats.setDayGoal(d, year, null));
+  toast(`${year} goal removed`, { action: 'Undo', onAction: () => commit((d) => stats.setDayGoal(d, year, was)) });
 }
 
 // ---------- running (Strava) ----------
@@ -2223,6 +2581,7 @@ function parseRoute() {
   if (hash === '#/records') return { name: 'records' };
   if (hash === '#/ideas') return { name: 'ideas' };
   if (hash === '#/versions') return { name: 'versions' };
+  if (hash === '#/stats') return { name: 'stats' };
   return { name: 'dashboard' };
 }
 
@@ -2281,6 +2640,9 @@ function render() {
   } else if (route.name === 'ideas') {
     html = ideasView();
     title = 'Ideas · Personal Bests';
+  } else if (route.name === 'stats') {
+    html = statsView();
+    title = 'Stats · Personal Bests';
   } else if (route.name === 'versions') {
     html = versionsView();
     title = 'Version History · Personal Bests';
@@ -2547,6 +2909,44 @@ function openWeightDialog(id = null) {
   );
 }
 
+// ＋ Log → Retroactive Exercise (V42): mark a day as an exercise day without logging anything (pickleball, lifts you
+// don't track). Marked days count on the Stats page and the heat map. "No" removes a mark.
+function openRetroDialog(date = core.todayISO()) {
+  const now = core.currentYear();
+  openDialog(
+    'Retroactive Exercise',
+    [
+      { name: 'date', type: 'date', label: 'Which Day?', required: true, value: date, minYear: now - 5, maxYear: now },
+      {
+        name: 'did',
+        type: 'segmented',
+        value: 'yes',
+        options: [
+          ['yes', 'Yes', 'I exercised that day'],
+          ['no', 'No', 'Remove the mark from that day'],
+        ],
+      },
+    ],
+    {
+      message: 'Counts the day as an exercise day on Stats and the heat map, without logging a Best or a session.',
+      submitLabel: 'Save',
+      onSubmit: (raw) => {
+        if (!core.isISODate(raw.date)) return 'Pick a day.';
+        if (raw.date > core.todayISO()) return "That day hasn't happened yet.";
+        const on = raw.did !== 'no';
+        const logged = stats.loggedDays(state.data).has(raw.date);
+        const changed = commit((d) => stats.setManualDay(d, raw.date, on));
+        const undo = changed ? { action: 'Undo', onAction: () => commit((d) => stats.setManualDay(d, raw.date, !on)) } : {};
+        const day = fmtDate(raw.date);
+        if (on) toast(changed ? `${day} marked as an exercise day ✓` : `${day} was already marked`, undo);
+        else if (!changed) toast(`${day} wasn't marked${logged ? ', but it counts because you logged something that day' : ''}`);
+        else toast(logged ? `Mark removed. ${day} still counts because you logged something that day.` : `${day} is no longer an exercise day`, undo);
+        return null;
+      },
+    },
+  );
+}
+
 function deleteWeight(id) {
   const removed = commit((d) => core.removeById(W(d).entries, id));
   if (!removed) return;
@@ -2764,9 +3164,9 @@ function fieldInner(f) {
     const rows = f.value.map((s, i) => setRowHTML(i + 1, s)).join('');
     return `<div class="sets" data-sets>
       ${f.tipNote ? `<p class="sub sets-note">${esc(f.tipNote)}</p>` : ''}
-      <div class="sets-head"><span>Set</span><span>${f.assisted ? 'Assist' : 'Weight'} (${esc(f.unit)})</span><span>Reps</span><span></span></div>
+      <div class="sets-head"><span>Set</span><span>${f.assisted ? 'Assist' : f.bw ? 'Added' : 'Weight'} (${esc(f.unit)})</span><span>Reps</span><span></span></div>
       <div data-sets-list style="display:grid;gap:8px">${rows}</div>
-      ${f.assisted || f.tip === 'none' || f.tip === 'single' ? '' : `<div class="plate-bar" data-plate-bar data-unit="${esc(f.unit)}"data-tip="${f.tip}"><div class="plate-text" data-plate-text>${TIP_WORD[f.tip] ? `Tap a weight to see ${TIP_WORD[f.tip]}.` : ''}</div></div>`}
+      ${f.assisted || f.bw || f.tip === 'none' || f.tip === 'single' ? '' : `<div class="plate-bar" data-plate-bar data-unit="${esc(f.unit)}"data-tip="${f.tip}"><div class="plate-text" data-plate-text>${TIP_WORD[f.tip] ? `Tap a weight to see ${TIP_WORD[f.tip]}.` : ''}</div></div>`}
       <button type="button" class="btn small" data-add-set>＋ Add Set</button>
       <small>${f.assisted ? 'Leave a set empty to use the set above it. Enter 0 or clear set 1 for no assistance.' : 'An empty weight or reps box uses the set above it, so changing set 2 carries on to set 3. Leave all weights empty for bodyweight.'}</small>
     </div>`;
@@ -3497,7 +3897,7 @@ function openAttemptDialog(activityId, attemptId = null, { past = false } = {}) 
   );
 }
 
-function openExerciseDialog(id = null) {
+function openExerciseDialog(id = null, { thenLog = false } = {}) {
   const existing = id ? core.findExercise(state.data, id) : null;
   openDialog(
     existing ? 'Edit Exercise' : 'New Exercise',
@@ -3566,7 +3966,11 @@ function openExerciseDialog(id = null) {
             return core.createExercise(d, value);
           });
           location.hash = '#/exercises';
-          toast(`Added “${created.name}”. Tap “Log Session” to record your sets.`);
+          if (thenLog) {
+            // From ＋ Log: go straight on to logging the new exercise's sets.
+            setTimeout(() => openSessionDialog(created.id), 0);
+            toast(`Added “${created.name}”`);
+          } else toast(`Added “${created.name}”. Tap “Log Session” to record your sets.`);
         }
         return null;
       },
@@ -3649,7 +4053,7 @@ function openSessionDialog(exerciseId, sessionId = null) {
     existing ? `Edit Session · ${e.name}` : `Log Session · ${e.name}`,
     [
       { name: 'date', type: 'date', label: 'Date', required: true, value: existing?.date ?? core.todayISO(), today: !existing },
-      { type: 'sets', value: sets, unit: e.unit, assisted: Boolean(e.assisted), tip: core.weightTipKind(e), tipNote: e.assisted ? '' : core.WEIGHT_TYPES.find((t) => t.value === core.weightTipKind(e))?.log ?? '' },
+      { type: 'sets', value: sets, unit: e.unit, assisted: Boolean(e.assisted), bw: isBW(e), tip: core.weightTipKind(e), tipNote: e.assisted ? '' : isBW(e) ? 'Leave the weight empty for just your body. Any weight you add (a vest, ankle weights) counts as better than none.' : core.WEIGHT_TYPES.find((t) => t.value === core.weightTipKind(e))?.log ?? '' },
       { name: 'notes', type: 'textarea', label: 'Notes', value: existing?.notes ?? '', rows: 2 },
       { type: 'tags', value: existing?.tags ?? [] },
       ...(canLink ? [{ name: 'alsoBest', type: 'checkbox', label: `Also log my heaviest set as an attempt for ${linked.name}`, value: true }] : []),
@@ -3971,7 +4375,11 @@ function checkWhatsNew() {
 weeklyEl.addEventListener('click', (e) => {
   if (e.target === weeklyEl || e.target.closest('[data-wk-close]')) weeklyEl.close();
 });
-$('#weekly-btn').addEventListener('click', showWeekly);
+// 📊 opens the Stats page (V42). The weekly summary still pops up by itself on Mondays.
+$('#weekly-btn').addEventListener('click', () => {
+  state.statsEdit = false;
+  location.hash = '#/stats';
+});
 
 whatsNewEl.addEventListener('click', (e) => {
   if (e.target === whatsNewEl || e.target.closest('[data-wn-close]') || e.target.closest('[data-wn-history]')) whatsNewEl.close();
@@ -4155,6 +4563,32 @@ function onViewClick(e) {
       break;
     case 'goal-info':
       showGoalInfo(id);
+      break;
+    case 'stats-year':
+      state.statsYear = Number(el.dataset.year);
+      render();
+      break;
+    case 'day-goal':
+      openDayGoalDialog(Number(el.dataset.year));
+      break;
+    case 'kpi-edit':
+      state.statsEdit = !state.statsEdit;
+      render();
+      break;
+    case 'kpi-hide':
+      commit((d) => {
+        d.statsKpis = stats.shownKpis(d).filter((k) => k !== id);
+      });
+      break;
+    case 'kpi-show':
+      commit((d) => {
+        d.statsKpis = [...stats.shownKpis(d), id];
+      });
+      break;
+    case 'kpi-reset':
+      commit((d) => {
+        delete d.statsKpis;
+      });
       break;
     case 'b-kpi':
       state.bKpi = state.bKpi === el.dataset.kpi ? '' : el.dataset.kpi;
@@ -4483,7 +4917,14 @@ const HOLD_MS = 320;
 function onPressStart(e) {
   if (e.button > 0 || e.isPrimary === false) return;
   const card = e.target.closest('[data-reorder]');
-  if (!card || e.target.closest('button, a, input, select, textarea')) return;
+  if (!card) return;
+  // The ⠿ grip on a Stats number (in Edit) drags straight away, no hold needed.
+  if (e.target.closest('[data-drag-now]')) {
+    e.preventDefault();
+    beginDrag(card, e);
+    return;
+  }
+  if (e.target.closest('button, a, input, select, textarea')) return;
   const sx = e.clientX;
   const sy = e.clientY;
   const stop = () => {
@@ -4514,7 +4955,7 @@ function beginDrag(card, e) {
   state.suppressClick = true;
   document.body.classList.add('reordering');
   navigator.vibrate?.(12);
-  const cards = [...card.parentElement.children].filter((c) => c.matches('.card[data-id], .row-card[data-id], .idea[data-id]'));
+  const cards = [...card.parentElement.children].filter((c) => c.matches('.card[data-id], .row-card[data-id], .idea[data-id], .kpi[data-id]'));
   const from = cards.indexOf(card);
   const others = cards.filter((c) => c !== card);
   const startX = e.clientX;
@@ -4601,6 +5042,12 @@ function beginDrag(card, e) {
       const [movedId] = ids.splice(from, 1);
       ids.splice(to, 0, movedId);
       const key = handle.dataset.reorder === 'e' ? 'exercises' : 'activities';
+      if (handle.dataset.reorder === 'k') {
+        commit((d) => {
+          d.statsKpis = ids;
+        });
+        return;
+      }
       if (handle.dataset.reorder === 'i') {
         commit((d) => {
           ids.forEach((id, k) => {

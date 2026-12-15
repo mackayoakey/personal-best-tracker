@@ -62,7 +62,7 @@ export function rememberUnit(data, unit) {
 }
 
 export function emptyData() {
-  return { version: SCHEMA_VERSION, activities: [], ideas: [], exercises: [], categories: [...DEFAULT_CATEGORIES], bestCategories: [], customUnits: [], tags: [...DEFAULT_TAGS] };
+  return { version: SCHEMA_VERSION, activities: [], ideas: [], exercises: [], categories: [...DEFAULT_CATEGORIES], bestCategories: [], customUnits: [], tags: [...DEFAULT_TAGS], exerciseDays: [], dayGoals: {} };
 }
 
 export function newId() {
@@ -820,14 +820,39 @@ export function assistScore(set) {
   return set.weight / (1 + set.reps / REP_CREDIT);
 }
 
+// Bodyweight exercises (V42): a set with no weight is just your body, and any added weight (a weighted vest, ankle
+// weights) is better than none. An exercise counts as bodyweight when it isn't assisted and has at least one set
+// logged with no weight.
+export const DEFAULT_BODYWEIGHT = { lb: 170, kg: 77 };
+export function bodyweightExercise(exercise) {
+  return !exercise.assisted && exercise.sessions.some((s) => s.sets.some((x) => !(x.weight > 0)));
+}
+
+// When a bodyweight exercise also has weighted sets, every set is scored on the whole load, your body plus what you
+// added (bodyweight is in the exercise's unit). See exerciseTrend for the rule that added weight always counts as better.
+export function bodyweightScore(set, bodyweight) {
+  return (bodyweight + Math.max(0, set.weight)) * (1 + set.reps / REP_CREDIT);
+}
+
 // level: 'none' | 'up' | 'down' | 'flat'. pct is the change along the trend line from first to last session.
-export function exerciseTrend(exercise) {
+// bodyweight: your weight in the exercise's unit (for bodyweight exercises with added weight).
+export function exerciseTrend(exercise, { bodyweight = null } = {}) {
   const weighted = usesWeight(exercise);
   const lowerBetter = Boolean(exercise.assisted) && weighted;
+  const mixed = weighted && bodyweightExercise(exercise);
+  const bw = bodyweight > 0 ? bodyweight : DEFAULT_BODYWEIGHT[exercise.unit === 'kg' ? 'kg' : 'lb'];
+  // Any added weight beats no weight: a weighted set never scores below your best bodyweight-only set so far, plus
+  // what the added weight is worth. So 10 lb × 8 counts as progress after 12 bodyweight reps.
+  let bestBare = 0;
+  const mixedScore = (s) => {
+    for (const x of s.sets) if (!(x.weight > 0)) bestBare = Math.max(bestBare, bodyweightScore(x, bw));
+    return Math.max(...s.sets.map((x) => (x.weight > 0 ? Math.max(bodyweightScore(x, bw), bestBare + x.weight * (1 + x.reps / REP_CREDIT)) : bodyweightScore(x, bw))));
+  };
+  const score = (s) => (lowerBetter ? Math.min(...s.sets.map(assistScore)) : mixed ? mixedScore(s) : sessionScore(s));
   const items = sortSessions(exercise.sessions).map((s) => ({
     id: s.id,
     date: s.date,
-    y: Math.round((lowerBetter ? Math.min(...s.sets.map(assistScore)) : sessionScore(s)) * 10) / 10,
+    y: Math.round(score(s) * 10) / 10,
   }));
   const tr = buildTrend(items, lowerBetter ? 'lower' : 'higher');
   let pct = null;
@@ -839,7 +864,7 @@ export function exerciseTrend(exercise) {
     if (y0 > 0) pct = (((y1 - y0) / y0) * 100) * (lowerBetter ? -1 : 1);
   }
   const level = pct === null ? 'none' : pct > 1 ? 'up' : pct < -1 ? 'down' : 'flat';
-  return { ...tr, weighted, lowerBetter, pct, level, count: items.length };
+  return { ...tr, weighted, lowerBetter, bodyweight: mixed, pct, level, count: items.length };
 }
 
 // ---------- tags ----------
@@ -1214,7 +1239,19 @@ export function normalizeData(raw, today = todayISO()) {
   // Weight tracking (weigh-ins and a goal) is cleaned up by weight.js when read.
   const weight = raw.weight && typeof raw.weight === 'object' ? raw.weight : undefined;
 
-  return { version: SCHEMA_VERSION, activities, ideas, exercises, categories, bestCategories, customUnits, tags, ...(strava ? { strava } : {}), ...(weight ? { weight } : {}) };
+  // Stats page (V42): days marked with Retroactive Exercise, a goal of exercise days per year, and which KPIs show.
+  const exerciseDays = [...new Set((Array.isArray(raw.exerciseDays) ? raw.exerciseDays : []).filter(isISODate))].sort();
+  const dayGoals = {};
+  for (const [y, n] of Object.entries(raw.dayGoals && typeof raw.dayGoals === 'object' ? raw.dayGoals : {})) {
+    if (/^\d{4}$/.test(y) && Number(n) > 0) dayGoals[y] = Math.round(Number(n));
+  }
+  const stats = {
+    exerciseDays,
+    dayGoals,
+    ...(Array.isArray(raw.statsKpis) ? { statsKpis: raw.statsKpis.filter((k) => typeof k === 'string') } : {}),
+  };
+
+  return { version: SCHEMA_VERSION, activities, ideas, exercises, categories, bestCategories, customUnits, tags, ...stats, ...(strava ? { strava } : {}), ...(weight ? { weight } : {}) };
 }
 
 // ---------- standing: what is done and what is left, at a glance ----------
